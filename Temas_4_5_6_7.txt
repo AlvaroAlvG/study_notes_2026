@@ -1,0 +1,1525 @@
+==================================================================
+TEMA 4 - APRENDIZAJE NO SUPERVISADO (ANS / Clustering)
+==================================================================
+Sesion 1: Algoritmos transductivos e inductivos + distancias custom
+Sesion 2: Medidas de calidad e influencia de atributos
+
+==================================================================
+SECCION 1 - CLUSTERING TRANSDUCTIVO (T4_S1_A)
+==================================================================
+
+CONCEPTO:
+Sistemas que SOLO asignan cluster a los ejemplos de entrenamiento.
+No tienen `predict`, solo `fit_predict`.
+
+ALGORITMOS:
+  - AgglomerativeClustering (sklearn.cluster)
+  - DBSCAN (sklearn.cluster)
+
+IMPORTS Y PATRON BASE:
+```python
+from simpleGen import simpleGen, pintaSimpleClusters
+from sklearn.cluster import AgglomerativeClustering, DBSCAN
+import numpy as np
+import random
+
+RG = random.Random(); RG.seed(1)
+nejemplos = 50
+```
+
+AgglomerativeClustering con barrido de sd:
+```python
+for sd in [0.1, 0.5, 1]:
+    simple = simpleGen(sd=sd)
+    X = simple(RG, nejemplos)
+    CSAC = AgglomerativeClustering(n_clusters=2)
+    clusters = CSAC.fit_predict(X)
+    print('simple sd={}'.format(sd))
+    for label in range(CSAC.n_clusters):
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+    pintaSimpleClusters(clusters, X,
+                         'AgglomerativeClustering sd={}'.format(sd),
+                         'AggClu_sd_{}'.format(sd))
+```
+
+DBSCAN (descarta ejemplos asignandoles cluster -1):
+```python
+simple = simpleGen(sd=1)
+X = simple(RG, nejemplos)
+for eps in [0.5, 0.75, 1]:
+    CSDBS = DBSCAN(eps=eps)
+    clusters = CSDBS.fit_predict(X)
+    print('DBSCAN(eps={})'.format(eps))
+    for label in np.unique(clusters):    # incluye -1 (outliers)
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+```
+
+==================================================================
+SECCION 2 - CLUSTERING INDUCTIVO (T4_S1_B)
+==================================================================
+
+CONCEPTO:
+Sistemas que ademas asignan cluster a ejemplos nuevos.
+Tienen `fit` y `predict` separados.
+
+ALGORITMOS:
+  - KMeans (sklearn.cluster)
+  - MeanShift (sklearn.cluster)
+
+ATRIBUTOS UTILES DESPUES DE fit:
+  - CSKMeans.cluster_centers_   # array con centroides
+  - CSKMeans.n_clusters         # numero de clusters (parametro)
+  - CSMeanShift.cluster_centers_ # idem para MeanShift
+
+PATRON KMeans:
+```python
+from sklearn.cluster import KMeans, MeanShift
+
+for sd in [0.1, 0.5, 1]:
+    simple = simpleGen(sd=sd)
+    X = simple(RG, nejemplos)
+    CSKMeans = KMeans(n_clusters=2, random_state=1)
+    CSKMeans.fit(X)
+    clusters = CSKMeans.predict(X)
+    pintaSimpleClusters(clusters, X,
+                         'KMeans sd={}'.format(sd),
+                         'KMeans_sd_{}'.format(sd),
+                         CSKMeans.cluster_centers_)
+    for label in range(len(CSKMeans.cluster_centers_)):
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+```
+
+PATRON MeanShift (calcula n_clusters automaticamente):
+```python
+simple = simpleGen(sd=1)
+X = simple(RG, nejemplos)
+for bandwidth in [1, 1.25, 1.5, 1.75, 2, None]:
+    CSMeanShift = MeanShift(bandwidth=bandwidth)
+    CSMeanShift.fit(X)
+    clusters = CSMeanShift.predict(X)
+    print('MeanShift bandwidth={}'.format(bandwidth))
+    for label in range(len(CSMeanShift.cluster_centers_)):
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+```
+
+==================================================================
+SECCION 3 - DEFINIR DISTANCIA PERSONALIZADA (T4_S1_C)
+==================================================================
+
+CONCEPTO:
+AgglomerativeClustering acepta `metric=` con una funcion/clase
+callable que recibe X y devuelve la matriz NxN de distancias.
+
+CLASE BASE GENERICA (la del curso, en T4_S1_C):
+```python
+class distancia:
+    """Clase abstracta. Las hijas redefinen _distanciaPar(E1, E2)."""
+    def __call__(self, X):
+        M = np.zeros([len(X), len(X)])
+        for i in range(len(X)-1):
+            for j in range(i+1, len(X)):
+                M[i, j] = self._distanciaPar(X[i], X[j])
+                M[j, i] = M[i, j]
+        return M
+    def _distanciaPar(self, E1, E2):
+        pass
+```
+
+DISTANCIA RADIO (compara las normas euclideas):
+```python
+class distanciaRadio(distancia):
+    def _distanciaPar(self, E1, E2):
+        r1 = sum(v**2 for v in E1) ** 0.5
+        r2 = sum(v**2 for v in E2) ** 0.5
+        return abs(r1 - r2)
+```
+
+DISTANCIA IGUALDAD (std de cada ejemplo, ejercicio T4_S1_C):
+```python
+class distanciaIgualdad(distancia):
+    def _distanciaPar(self, E1, E2):
+        I1 = np.std(E1)
+        I2 = np.std(E2)
+        return abs(I1 - I2)
+```
+
+USO:
+```python
+from simpleGen import concentricoGen
+RG = random.Random(); RG.seed(1)
+conGen = concentricoGen()
+X = conGen(RG, 200, 200)
+
+cluGen = AgglomerativeClustering(n_clusters=2, linkage='average',
+                                   metric=distanciaRadio())
+C = cluGen.fit_predict(X)
+```
+
+NOTA: si usas metric=callable, linkage debe ser 'average', 'complete' o
+'single' (no 'ward', que solo admite 'euclidean').
+
+==================================================================
+SECCION 4 - MEDIDAS DE CALIDAD DE CLUSTERING (T4_S2_A)
+==================================================================
+
+METRICAS QUE NO NECESITAN GROUND TRUTH (las del curso):
+  - silhouette_score        : mayor = mejor
+  - calinski_harabasz_score : mayor = mejor
+  - davies_bouldin_score    : menor = mejor
+
+METRICAS QUE SI NECESITAN GROUND TRUTH (mencionadas, no usadas):
+  rand_score, adjusted_mutual_info_score, homogeneity_score,
+  completeness_score, v_measure_score, fowlkes_mallows_score.
+
+IMPORT:
+```python
+from sklearn.metrics import (silhouette_score, calinski_harabasz_score,
+                              davies_bouldin_score)
+```
+
+PATRON - Barrer bandwidth y calcular las 3 metricas:
+```python
+bandwidths = [bd/10 for bd in range(10, 20+1)]   # 1.0 a 2.0 paso 0.1
+si, ca, da = [], [], []
+for bandwidth in bandwidths:
+    CSMeanShift = MeanShift(bandwidth=bandwidth)
+    CSMeanShift.fit(X)
+    clusters = CSMeanShift.predict(X)
+    n_clusters = len(np.unique(clusters))
+    if n_clusters > 1:                   # las metricas necesitan >=2 clusters
+        si.append(silhouette_score(X, clusters))
+        ca.append(calinski_harabasz_score(X, clusters))
+        da.append(davies_bouldin_score(X, clusters))
+    else:
+        si.append(None); ca.append(None); da.append(None)
+```
+
+SELECCION DEL MEJOR PARAMETRO (T4_S2_A Ej.1):
+```python
+ibest_si = np.argmax(si)   # mayor = mejor
+ibest_ca = np.argmax(ca)   # mayor = mejor
+ibest_da = np.argmin(da)   # menor = mejor
+print('silhouette        mejor bandwidth=', bandwidths[ibest_si])
+print('calinski_harabasz mejor bandwidth=', bandwidths[ibest_ca])
+print('davies_bouldin    mejor bandwidth=', bandwidths[ibest_da])
+```
+
+VISUALIZACION:
+```python
+metricValues = [si, ca, da]
+metricNames = ['silhouette', 'calinski_harabasz', 'davies_bouldin']
+for iMetric in range(3):
+    plt.figure()
+    plt.plot(bandwidths, metricValues[iMetric], marker='x')
+    plt.ylabel(metricNames[iMetric])
+    plt.xlabel('bandwidth')
+    plt.savefig('plots/A_MeanShift_{}'.format(metricNames[iMetric]))
+```
+
+==================================================================
+SECCION 5 - INFLUENCIA DE ATRIBUTOS (T4_S2_B y T4_S2_C)
+==================================================================
+
+CONCEPTO:
+El clustering es muy sensible al numero y relevancia de atributos.
+Patron: usar simpleGen con atrRel/atrNoRel y comparar silhouette
+de KMeans vs AgglomerativeClustering.
+
+VARIAR ATRIBUTOS RELEVANTES:
+```python
+CSKMeans = KMeans(n_clusters=2, random_state=1)
+CSAggclu = AgglomerativeClustering(n_clusters=2)
+sd = 1
+for atrRel in [2, 50, 100]:
+    simple = simpleGen(sd=sd, atrRel=atrRel, atrNoRel=0)
+    X = simple(RG, nejemplos)
+
+    CSKMeans.fit(X)
+    clustersKM = CSKMeans.predict(X)
+    clustersAC = CSAggclu.fit_predict(X)
+
+    siKM = silhouette_score(X, clustersKM)
+    siAC = silhouette_score(X, clustersAC)
+    print('atr rel={:3} no rel=  0 KMeans={:.4f} AggClu={:.4f}'.format(
+        atrRel, siKM, siAC))
+```
+
+VARIAR ATRIBUTOS NO RELEVANTES:
+```python
+for atrNoRel in [50, 100]:
+    simple = simpleGen(sd=1, atrRel=2, atrNoRel=atrNoRel)
+    X = simple(RG, nejemplos)
+    CSKMeans.fit(X); clustersKM = CSKMeans.predict(X)
+    clustersAC = CSAggclu.fit_predict(X)
+    siKM = silhouette_score(X, clustersKM)
+    siAC = silhouette_score(X, clustersAC)
+    print('atr rel=  2 no rel={:3} KMeans={:.4f} AggClu={:.4f}'.format(
+        atrNoRel, siKM, siAC))
+```
+
+INTERPRETACION: anadir atributos NO relevantes degrada la silhouette
+drasticamente. Los atributos relevantes la mantienen estable.
+
+==================================================================
+SECCION 6 - MODULO simpleGen (generador de datasets sinteticos)
+==================================================================
+
+API:
+  simpleGen(sd=1, atrRel=2, atrNoRel=0)
+    -> devuelve una funcion callable f
+    f(RG, nejemplos) -> X (matriz numpy)
+    Genera dos blobs en R^atrRel separados.
+    atrNoRel anade columnas de ruido.
+
+  concentricoGen()
+    -> devuelve una funcion callable f
+    f(RG, nIn, nOut) -> X con anillos concentricos.
+
+  pintaSimpleClusters(clusters, X, titulo, fichero, centers=None)
+    -> dibuja los puntos coloreados por cluster.
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  AgglomerativeClustering, DBSCAN, KMeans, MeanShift, fit_predict
+  (sobre clustering), n_clusters, cluster_centers_, eps (DBSCAN),
+  bandwidth (MeanShift), simpleGen, concentricoGen, distanciaRadio,
+  distanciaIgualdad, silhouette_score, calinski_harabasz_score,
+  davies_bouldin_score, pintaSimpleClusters, atrRel, atrNoRel,
+  np.where(clusters == label), np.unique(clusters)
+    -> TEMA 4
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- AgglomerativeClustering NO tiene predict(); solo fit_predict.
+- KMeans necesita random_state para reproducibilidad.
+- DBSCAN puede devolver cluster -1 (puntos descartados); no confundir
+  con un cluster real al iterar - usar np.unique(clusters) en lugar de
+  range(n_clusters).
+- MeanShift no tiene n_clusters como parametro; se infiere de bandwidth.
+- Las metricas silhouette/CH/DB requieren al menos 2 clusters con
+  >=2 ejemplos cada uno; envolver con if n_clusters > 1.
+- silhouette_score y calinski_harabasz_score son "mayor mejor";
+  davies_bouldin_score es "menor mejor". Usar np.argmax / np.argmin
+  consecuentemente.
+- Para AgglomerativeClustering con metric callable, linkage debe ser
+  'average', 'complete' o 'single' (no 'ward').
+- Atributos NO relevantes (ruido) afectan brutalmente al clustering.
+  Es uno de los puntos didacticos clave del Tema 4.
+
+==================================================================
+FIN T4 - APRENDIZAJE NO SUPERVISADO
+==================================================================
+==================================================================
+TEMA 5 - DETECCION DE ANOMALIAS
+==================================================================
+Sesion 1: Outliers (globales y por clase) + Novelty + Autoencoders
+
+==================================================================
+DEFINICIONES CLAVE
+==================================================================
+
+OUTLIER: ejemplo del CONJUNTO DE ENTRENAMIENTO que se quiere identificar
+y eliminar (limpiar) antes de aprender el modelo final.
+
+NOVELTY: ejemplo NUEVO (test, produccion) que se aparta de la
+distribucion del entrenamiento. El modelo se entrena solo con normales
+y luego decide si los nuevos son normales o novedosos.
+
+CONVENCION DE SALIDAS EN sklearn:
+  -1 = anomalia (outlier o novelty)
+  +1 = inlier / normal
+
+==================================================================
+SECCION 1 - DETECCION DE OUTLIERS GLOBAL (T5_S1_A)
+==================================================================
+
+ALGORITMOS DISPONIBLES (intercambiables):
+  - sklearn.ensemble.IsolationForest(random_state=1)
+  - sklearn.neighbors.LocalOutlierFactor()
+  - sklearn.covariance.EllipticEnvelope(random_state=1)
+
+USO: fit_predict(X) devuelve un array con -1 (outlier) y +1 (inlier).
+
+IMPORTS:
+```python
+import numpy as np
+import random
+from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor
+from sklearn.covariance import EllipticEnvelope
+from sklearn.svm import SVC
+from sklearn.metrics import accuracy_score
+```
+
+PATRON BASE - Limpiar outliers antes de entrenar:
+```python
+RG = random.Random(); RG.seed(1)
+OutDet = IsolationForest(random_state=1)
+Class = SVC(kernel='linear', C=1)
+
+# 1) Aprender sin outliers (referencia)
+Class.fit(XTr, YTr)
+print('SIN outliers acc:', accuracy_score(YTe, Class.predict(XTe)))
+
+# 2) Inyectar outliers contaminados al entrenamiento
+XTrOut = np.concatenate([XTr, XOut])
+YTrOut = np.concatenate([YTr, YOut])
+Class.fit(XTrOut, YTrOut)
+print('CON outliers acc:', accuracy_score(YTe, Class.predict(XTe)))
+
+# 3) Detectar outliers y eliminarlos
+outValueTr = OutDet.fit_predict(XTrOut)
+indIn  = np.where(outValueTr == +1)[0]   # inliers
+indOut = np.where(outValueTr == -1)[0]   # outliers detectados
+XTrIn = XTrOut[indIn]
+YTrIn = YTrOut[indIn]
+
+# 4) Reaprender con los inliers
+Class.fit(XTrIn, YTrIn)
+print('Solo inliers acc:', accuracy_score(YTe, Class.predict(XTe)))
+```
+
+GENERADORES TIPICOS DEL CURSO:
+```python
+def genCuadros(RG, nIrre=0, nEjeClass=10):
+    """Dos cuadros 1x1 en [0,1] y [1,2]. nIrre atributos irrelevantes."""
+    X, Y = [], []
+    for cla in [0, 1]:
+        for n in range(nEjeClass):
+            x1 = RG.random() + cla
+            x2 = RG.random() + cla
+            row = [x1, x2] + [RG.random() for _ in range(nIrre)]
+            X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+
+def generaOutFuera02(nOut, nIrre=0):
+    """Outliers FUERA del rango [0,2] (los mas faciles de detectar)."""
+    X, Y = [], []
+    for i in range(nOut):
+        cla = RG.randint(0, 1)
+        x0 = RG.random() + RG.choice([-1, 2])
+        x1 = RG.random() + RG.choice([-1, 2])
+        row = [x0, x1] + [RG.random() for _ in range(nIrre)]
+        X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+
+def generaOutEn02(nOut, nIrre=0):
+    """Outliers DENTRO de [0,2] pero entre cuadros (mas dificiles)."""
+    X, Y = [], []
+    for i in range(nOut):
+        cla = RG.randint(0, 1)
+        x0 = RG.random(); x1 = RG.random()
+        if RG.random() > 0.5:
+            x0 += 1
+        else:
+            x1 += 1
+        row = [x0, x1] + [RG.random() for _ in range(nIrre)]
+        X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+```
+
+==================================================================
+SECCION 2 - DETECCION DE OUTLIERS POR CLASE (T5_S1_B)
+==================================================================
+
+CONCEPTO:
+Cuando el outlier esta dentro del dominio de OTRA clase (no es global),
+es mejor detectar outliers SEPARADAMENTE para cada clase.
+
+PATRON:
+```python
+XTrClaIn = []
+YTrClaIn = []
+classes = np.unique(YTrOut)
+for cla in classes:
+    indCla = np.where(YTrOut == cla)[0]
+    XCla = XTrOut[indCla]
+    YCla = YTrOut[indCla]
+
+    outValueTr = OutDet.fit_predict(XCla)
+    indIn = np.where(outValueTr == +1)[0]
+    XTrClaIn.append(XCla[indIn])
+    YTrClaIn.append(YCla[indIn])
+    print('Inliers en clase {}: {}/{}'.format(
+        cla, len(indIn), len(XCla)))
+
+XTrClaIn = np.concatenate(XTrClaIn)
+YTrClaIn = np.concatenate(YTrClaIn)
+
+Class.fit(XTrClaIn, YTrClaIn)
+print('Clase a clase acc:',
+      accuracy_score(YTe, Class.predict(XTe)))
+```
+
+GENERADOR DE OUTLIERS EN EL DOMINIO DE OTRA CLASE:
+```python
+def generaOutEnClase(nOut, nIrre=0):
+    """Outlier asignado a clase 0 pero en el cuadro de la clase 1, o viceversa."""
+    X, Y = [], []
+    for i in range(nOut):
+        x0 = RG.random(); x1 = RG.random()
+        if RG.random() > 0.5:
+            cla = 1                          # cuadro 0, etiqueta 1
+        else:
+            x0 += 1; x1 += 1; cla = 0        # cuadro 1, etiqueta 0
+        row = [x0, x1] + [RG.random() for _ in range(nIrre)]
+        X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+```
+
+==================================================================
+SECCION 3 - NOVELTY DETECTION (T5_S1_C)
+==================================================================
+
+CONCEPTO:
+Entrenar SOLO con normales. Luego predecir si los nuevos ejemplos son
+similares (normal) o no (novedad).
+
+ALGORITMOS:
+  - sklearn.svm.OneClassSVM(nu=...)
+  - sklearn.ensemble.IsolationForest(random_state=1)
+  - sklearn.neighbors.LocalOutlierFactor(novelty=True)
+  - AutoencoderNovelty (clase propia, ver Seccion 4)
+
+PATRON OneClassSVM:
+```python
+from sklearn.svm import OneClassSVM
+RG = random.Random(); RG.seed(1)
+XTr = genNovelty(RG, nNormales=25, nNovedosos= 0)
+XTe = genNovelty(RG, nNormales=25, nNovedosos=25)
+
+nu = 0.1
+AD = OneClassSVM(nu=nu)
+AD.fit(XTr)
+
+PTe = AD.predict(XTe)
+indNoTe = np.where(PTe == -1)[0]
+XTeNo = XTe[indNoTe, :]
+
+PTr = AD.predict(XTr)
+indNoTr = np.where(PTr == -1)[0]
+XTrNo = XTr[indNoTr, :]
+
+print('Entre: {} novedad: {}'.format(len(XTr), len(XTrNo)))
+print('Test:  {} novedad: {}'.format(len(XTe), len(XTeNo)))
+```
+
+GENERADOR DE DATOS NORMAL/NOVEDOSO:
+```python
+def genNovelty(RG, nNormales, nNovedosos):
+    X = []; sd = 0.25
+    # Normales en torno a (0, 0)
+    for i in range(nNormales):
+        X.append([RG.normalvariate(0, sd), RG.normalvariate(0, sd)])
+    # Novedosos en torno a (1, 1)
+    for i in range(nNovedosos):
+        X.append([RG.normalvariate(1, sd), RG.normalvariate(1, sd)])
+    return np.array(X)
+```
+
+CAMBIAR EL PUNTO DE CORTE CON decision_function (T5_S1_C Act.1):
+```python
+# La salida +/-1 viene de signo de decision_function.
+# Bajar/subir el umbral cambia la sensibilidad.
+DFTe = AD.decision_function(XTe)
+DFTr = AD.decision_function(XTr)
+
+threshold = -0.3                       # mas negativo = mas estricto
+PTe = np.sign(DFTe - threshold)
+PTr = np.sign(DFTr - threshold)
+
+indNoTe = np.where(PTe == -1)[0]
+indNoTr = np.where(PTr == -1)[0]
+```
+
+==================================================================
+SECCION 4 - AUTOENCODERS PARA NOVELTY (T5_S1_D)
+==================================================================
+
+CONCEPTO:
+Un autoencoder aprende a reconstruir los ejemplos normales. Cuando llega
+uno novedoso, el error de reconstruccion (MSE) es alto.
+El threshold por defecto es el MAXIMO error de reconstruccion observado
+en entrenamiento -> ningun normal queda marcado.
+
+DEPENDENCIA: pytorch (cpu only).
+`conda install pytorch cpu-only -c pytorch`
+
+CLASE PROPIA AutoencoderNovelty (AutoencoderNovelty.py):
+```python
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import numpy as np
+
+class AutoencoderNovelty(nn.Module):
+    """
+    Detector de novelty basado en autoencoder.
+    Params:
+      seed       : reproducibilidad. Default 1.
+      calculoER  : 'MSE' o callable(X, X_recons) -> array de errores.
+      calculoTh  : 'max' o callable(errores) -> umbral float.
+      num_epochs : iteraciones del optimizador. Default 1000.
+    """
+    def __init__(self, seed=1, calculoER='MSE', calculoTh='max',
+                  num_epochs=1000):
+        super().__init__()
+        self.seed = seed
+        self.calculoER = calculoER
+        self.calculoTh = calculoTh
+        self.num_epochs = num_epochs
+        self.encoder = None
+        self.decoder = None
+        self.threshold = None
+
+    def forward(self, x):
+        return self.decoder(self.encoder(x))
+
+    def fit(self, X):
+        self._fitAE(X)
+        er = self._errorRecons(X)
+        if self.calculoTh == 'max':
+            self.threshold = max(er)
+        elif callable(self.calculoTh):
+            self.threshold = self.calculoTh(er)
+        else:
+            raise Exception('calculoTh debe ser "max" o callable')
+
+    def predict(self, X):
+        if self.encoder is None:
+            raise Exception('AutoencoderNovelty no entrenado')
+        er = self._errorRecons(X)
+        return np.array([-1 if e > self.threshold else 0 for e in er])
+
+    def _fitAE(self, X):
+        torch.manual_seed(self.seed)
+        att = len(X[0])
+        attRed1 = int(att*9/12); attRed2 = int(att*8/12); attCom = int(att*6/12)
+        self.encoder = nn.Sequential(
+            nn.Linear(att, attRed1), nn.ReLU(),
+            nn.Linear(attRed1, attRed2), nn.ReLU(),
+            nn.Linear(attRed2, attCom))
+        self.decoder = nn.Sequential(
+            nn.Linear(attCom, attRed2), nn.ReLU(),
+            nn.Linear(attRed2, attRed1), nn.ReLU(),
+            nn.Linear(attRed1, att))
+        X_t = torch.FloatTensor(X)
+        criterion = nn.MSELoss()
+        optimizer = optim.Adam(self.parameters(), lr=0.01)
+        for _ in range(self.num_epochs):
+            self.zero_grad()
+            loss = criterion(self(X_t), X_t)
+            loss.backward()
+            optimizer.step()
+
+    def _errorRecons(self, X):
+        X_t = torch.FloatTensor(X)
+        X_rec = self(X_t).detach().numpy()
+        if self.calculoER == 'MSE':
+            return np.mean((X - X_rec) ** 2, axis=1)
+        elif callable(self.calculoER):
+            return self.calculoER(X, X_rec)
+        raise Exception('calculoER debe ser "MSE" o callable')
+```
+
+USO BASICO:
+```python
+from AutoencoderNovelty import AutoencoderNovelty
+AD = AutoencoderNovelty()
+AD.fit(XTr)
+PTe = AD.predict(XTe)            # -1 = novedad, 0 = normal
+```
+
+USO CON THRESHOLD PERSONALIZADO (T5_S1_D Ej.1):
+```python
+def miCalculoTh(ers):
+    return max(ers) + np.std(ers)        # mas permisivo
+
+AD = AutoencoderNovelty(calculoTh=miCalculoTh)
+# o con lambda:
+AD = AutoencoderNovelty(calculoTh=lambda ers: max(ers) + np.std(ers))
+
+AD.fit(XTr)
+PTe = AD.predict(XTe)
+```
+
+==================================================================
+SECCION 5 - HELPERS DE PLOT REUTILIZABLES
+==================================================================
+
+plotOutliers (T5_S1_A): pinta dos clases o inliers/outliers.
+```python
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+
+def plotOutliers(X, Y, titulo, fileName=None):
+    plt.figure()
+    ax = plt.axes()
+    ax.add_patch(Rectangle([0,0], 2, 2, edgecolor='black',    facecolor='None'))
+    ax.add_patch(Rectangle([0,0], 1, 1, edgecolor='tab:blue', facecolor='None'))
+    ax.add_patch(Rectangle([1,1], 1, 1, edgecolor='tab:orange', facecolor='None'))
+    plt.title(titulo); plt.xlabel('x0'); plt.ylabel('x1')
+    plt.xlim([-1,3]); plt.ylim([-1,3])
+    colIO = ['tab:grey','tab:red']
+    col01 = ['tab:blue','tab:orange']
+    classes = np.unique(Y)
+    col = colIO if min(classes) == -1 else col01
+    labels = (['Outliers','Inliers'] if min(classes) == -1
+               else ['Clase {}'.format(c) for c in classes])
+    for i, cla in enumerate(classes):
+        indCla = np.where(Y == cla)[0]
+        plt.plot(X[indCla,0], X[indCla,1], 'o',
+                 color=col[i], label=labels[i])
+    plt.legend()
+    if fileName:
+        plt.savefig('plots/{}.pdf'.format(fileName))
+```
+
+plot2D para novelty (T5_S1_C):
+```python
+def plotOneData(X, label, marker, color):
+    plt.plot(X[:,0], X[:,1], linestyle='None',
+              marker=marker, color=color, label=label)
+
+def plot2D(XTr, XTe, XTrNo, XTeNo, title, filename):
+    plt.figure(); plt.title(title); plt.xlabel('X0'); plt.ylabel('X1')
+    plotOneData(XTr,   'Entrenamiento',     'o', 'blue')
+    plotOneData(XTe,   'Test',              'o', 'green')
+    plotOneData(XTrNo, 'Novedad en Entre.', 'x', 'magenta')
+    plotOneData(XTeNo, 'Novedad en Test',   'x', 'orange')
+    plt.legend(); plt.savefig(filename)
+```
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  IsolationForest, LocalOutlierFactor, EllipticEnvelope, OneClassSVM,
+  AutoencoderNovelty, fit_predict(X), outValueTr, indOut, indIn,
+  outlier, novelty, novedoso, decision_function (en novelty), nu,
+  threshold, calculoER, calculoTh, MSELoss, torch.nn, Adam,
+  encoder/decoder, plotOutliers, plot2D, genCuadros, genNovelty,
+  generaOutFuera02, generaOutEn02, generaOutEnClase
+    -> TEMA 5
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- IsolationForest sin random_state da resultados distintos cada vez.
+- LocalOutlierFactor por defecto NO funciona como `predict` para
+  ejemplos nuevos. Para usarlo como novelty hay que pasar novelty=True
+  al constructor.
+- OneClassSVM espera nu en (0, 1]; nu mas alto = mas estricto (mas
+  ejemplos marcados como anomalia).
+- La convencion sklearn de salidas (-1, +1) NO coincide con la del
+  curso en otros temas (donde -1 era "no etiquetado" en SSL). Aqui
+  -1 SIEMPRE significa anomalia.
+- np.unique(Y) puede incluir -1 al iterar por clases si hay outliers
+  detectados. Para iterar solo por las clases reales, filtrar primero
+  o usar np.unique(Y[Y >= 0]).
+- AutoencoderNovelty con calculoTh='max' produce CERO novedades en
+  reescritura del entrenamiento (por construccion).
+- Para PyTorch en Anaconda: `conda install pytorch cpu-only -c pytorch`.
+  Si la maquina no tiene torch, usar OneClassSVM o IsolationForest
+  como alternativas equivalentes.
+- Cuando se detectan outliers POR CLASE, fit_predict se hace dentro
+  del bucle de clases, NO globalmente.
+
+==================================================================
+FIN T5 - DETECCION DE ANOMALIAS
+==================================================================
+==================================================================
+TEMA 6 - PROCESOS DE DECISION DE MARKOV (MDP)
+==================================================================
+Sesion 1: Planteamiento de un MDP y resolucion con mdptoolbox
+
+==================================================================
+CONCEPTO Y CONVENCION
+==================================================================
+
+UN MDP DEL CURSO SE DEFINE CON:
+  - N estados (numerados 0..N-1, con SNombres[i] para imprimir).
+  - M acciones (numeradas 0..M-1, con ANombres[i] para imprimir).
+  - P: matriz de probabilidades de transicion. Shape (M, N, N).
+       P[a, f, c] = prob de pasar al estado c estando en f y haciendo a.
+       Cada fila P[a, f, :] DEBE sumar 1.
+  - R: matriz de recompensas. Shape (M, N, N).
+       R[a, f, c] = recompensa al pasar de f a c haciendo accion a.
+       Las posiciones imposibles (donde P[a,f,c]==0) llevan un valor
+       "imposible" (variable i = 0 por convencion; no influye).
+
+LIBRERIA: mdptoolbox (pymdptoolbox)
+  https://pymdptoolbox.readthedocs.io/
+
+ALGORITMOS DE RESOLUCION (mdptoolbox.mdp):
+  - PolicyIteration(P, R, discount)
+  - PolicyIterationModified(P, R, discount)
+  - ValueIteration(P, R, discount)
+  - ValueIterationGS(P, R, discount)
+  - QLearning(P, R, discount)
+  Todos: .run() y luego .policy (array de acciones) y .V (valores esperados).
+
+==================================================================
+SECCION 1 - PLANTILLA BASE (T6_S1_PreNoPresencial)
+==================================================================
+
+```python
+import numpy as np
+import mdptoolbox
+
+# Convencion para celdas "imposibles" en R
+i = 0
+
+# Estados y acciones (los nombres son solo para imprimir)
+SNombres = ['Hay', 'Aci', 'Fa']                # 3 estados: H, A, F
+ANombres = ['A', 'P']                          # 2 acciones: Apostar, Pasar
+
+# Probabilidades de transicion por accion
+# P de la accion A (apostar)
+# Estado destino:   H    A    F
+PA = [             [0,   0.5, 0.5],   # origen H
+                   [1,   0,   0  ],   # origen A
+                   [1,   0,   0  ]]   # origen F
+
+# P de la accion P (pasar)
+# Estado destino:   H    A    F
+PP = [             [1,   0,   0],     # origen H
+                   [1,   0,   0],     # origen A
+                   [1,   0,   0]]     # origen F
+
+P = np.array([PA, PP])                # shape (2, 3, 3)
+
+# Recompensas por accion
+# R de la accion A
+# Estado destino:   H    A    F
+RA = [             [i,  10,  -2],     # origen H
+                   [0,   i,   i],     # origen A
+                   [0,   i,   i]]     # origen F
+
+# R de la accion P
+RP = [             [0,   i,   i],     # origen H
+                   [0,   i,   i],     # origen A
+                   [0,   i,   i]]     # origen F
+
+R = np.array([RA, RP])                # shape (2, 3, 3)
+
+# Resolver
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.9)
+MDPSolver.run()
+
+# Politica optima
+print('Politica de acciones:')
+for s in range(len(MDPSolver.policy)):
+    print('  Si estas en estado {} haz {}'.format(
+        SNombres[s], ANombres[MDPSolver.policy[s]]))
+
+# Valor esperado por estado
+print('\nValor esperado por estado:')
+for s in range(len(MDPSolver.V)):
+    print('  {} valor esperado: {:.4f}'.format(SNombres[s], MDPSolver.V[s]))
+print('Valor esperado medio: {:.4f}'.format(np.mean(MDPSolver.V)))
+```
+
+==================================================================
+SECCION 2 - EJEMPLO COMPLETO: NAVE vs ET (T6_S1_A_MDPUse)
+==================================================================
+
+ENUNCIADO:
+- Nave en (I)zquierda o (D)erecha.
+- ET en (I)zquierda o (D)erecha.
+- Acciones: I, D, S (disparar).
+- Si la nave dispara y el ET esta en el mismo sitio: recompensa +1 y
+  el ET cambia de posicion con prob 0.75.
+- Si dispara y el ET esta en otro sitio: recompensa -1, nada cambia.
+- Si se mueve, el ET se mueve aleatoriamente (50/50).
+
+ESTADOS Y ACCIONES:
+```python
+SNombres = ['II', 'ID', 'DI', 'DD']     # NaveET
+ANombres = ['I', 'D', 'S']
+```
+
+PROBABILIDADES (3 matrices 4x4):
+```python
+# Accion I (mover Izquierda): nave va a I, ET aleatorio
+PI = [[0.5, 0.5, 0,   0  ],
+      [0.5, 0.5, 0,   0  ],
+      [0.5, 0.5, 0,   0  ],
+      [0.5, 0.5, 0,   0  ]]
+
+# Accion D (mover Derecha): nave va a D, ET aleatorio
+PD = [[0,   0,   0.5, 0.5],
+      [0,   0,   0.5, 0.5],
+      [0,   0,   0.5, 0.5],
+      [0,   0,   0.5, 0.5]]
+
+# Accion S (disparar): si misma posicion, ET cambia con prob 0.75
+PS = [[0.25, 0.75, 0,    0   ],   # II origen: dispara, acierta
+      [0,    1,    0,    0   ],   # ID: dispara, no acierta
+      [0,    0,    1,    0   ],   # DI: dispara, no acierta
+      [0,    0,    0.75, 0.25]]   # DD: dispara, acierta
+
+P = np.array([PI, PD, PS])
+```
+
+RECOMPENSAS:
+```python
+i = 0
+RI = [[0, 0, i, i], [0, 0, i, i], [0, 0, i, i], [0, 0, i, i]]
+RD = [[i, i, 0, 0], [i, i, 0, 0], [i, i, 0, 0], [i, i, 0, 0]]
+RS = [[+1, +1, i,  i],     # II: acierto -> +1
+      [ i, -1, i,  i],     # ID: fallo   -> -1
+      [ i,  i, -1, i],     # DI: fallo   -> -1
+      [ i,  i, +1, +1]]    # DD: acierto -> +1
+R = np.array([RI, RD, RS])
+```
+
+VARIANTES DE SOLVER:
+```python
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.9)
+MDPSolver.run()
+# .policy y .V
+
+# Tambien:
+# mdptoolbox.mdp.QLearning(P, R, discount=0.9)
+# mdptoolbox.mdp.ValueIteration(P, R, discount=0.9)
+# mdptoolbox.mdp.ValueIterationGS(P, R, discount=0.9)
+```
+
+ANADIR COSTE POR MOVIMIENTO (T6_S1_A Ej.2):
+Si se quiere penalizar moverse, se PONE -1 en R donde haya cambio real
+de la nave. Notar que solo afecta a las situaciones donde realmente
+hay cambio (origen y destino con nave en lados distintos).
+```python
+RI = [[ 0,  0, i, i],
+      [ 0,  0, i, i],
+      [-1, -1, i, i],     # Origen DI, destino II/ID: la nave se ha movido
+      [-1, -1, i, i]]     # Origen DD, destino II/ID: la nave se ha movido
+
+RD = [[ i, i, -1, -1],
+      [ i, i, -1, -1],
+      [ i, i,  0,  0],
+      [ i, i,  0,  0]]
+```
+
+==================================================================
+SECCION 3 - EJEMPLO: TIRO AL OBJETIVO (T6_S1_Actividad1)
+==================================================================
+
+ENUNCIADO:
+- Cada instante aparece objetivo (G)rande o (P)equeño (50/50).
+- Acciones: (Es)perar o (Di)sparar.
+- Esperar penaliza -1.
+- Grande: acierta 0.75 -> +5, falla 0.25 -> -10.
+- Pequeño: acierta 0.25 -> +10, falla 0.75 -> -5.
+- Tras (A)cierto o (F)allo vuelve a aparecer G o P (50/50).
+
+DEFINICION:
+```python
+SNombres = ['G', 'P', 'F', 'A']
+ANombres = ['Es', 'Di']
+i = 0
+
+# P de la accion Es (esperar)
+PEs = [[0.5, 0.5, i, i],
+       [0.5, 0.5, i, i],
+       [0.5, 0.5, i, i],
+       [0.5, 0.5, i, i]]
+
+# P de la accion Di (disparar)
+PDi = [[i,   i,   0.25, 0.75],   # G: 25% fallo, 75% acierto
+       [i,   i,   0.75, 0.25],   # P: 75% fallo, 25% acierto
+       [0.5, 0.5, i,    i   ],   # F: vuelve a G/P aleatorio
+       [0.5, 0.5, i,    i   ]]   # A: vuelve a G/P aleatorio
+P = np.array([PEs, PDi])
+
+# R de la accion Es: penaliza -1 si estaba en G o P (no en F/A)
+REs = [[-1, -1, i, i],
+       [-1, -1, i, i],
+       [ 0,  0, i, i],
+       [ 0,  0, i, i]]
+
+# R de la accion Di
+RDi = [[i, i, -10, +5],
+       [i, i,  -5, +10],
+       [0, 0, i,   i],
+       [0, 0, i,   i]]
+R = np.array([REs, RDi])
+
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.99)
+MDPSolver.run()
+```
+
+==================================================================
+SECCION 4 - EJEMPLO: RACHA (T6_S1_ActividadRacha)
+==================================================================
+
+VARIACION del anterior: tras un Acierto se entra en "racha" -> el mismo
+objetivo vuelve a aparecer en el siguiente instante. Esto requiere
+SEPARAR el estado de acierto en AG y AP.
+
+```python
+SNombres = ['G', 'P', 'F', 'AP', 'AG']
+ANombres = ['Es', 'Di']
+i = 0
+
+# P de la accion Es
+PEs = [[0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i]]
+
+# P de la accion Di
+PDi = [[i,   i,   0.25, i,    0.75],   # G: fallo 0.25, acierto 0.75 -> AG
+       [i,   i,   0.75, 0.25, i   ],   # P: fallo 0.75, acierto 0.25 -> AP
+       [0.5, 0.5, i,    i,    i   ],   # F: vuelve a G/P
+       [i,   1,   i,    i,    i   ],   # AP: racha -> aparece P seguro
+       [1,   i,   i,    i,    i   ]]   # AG: racha -> aparece G seguro
+P = np.array([PEs, PDi])
+
+REs = [[-1, -1, i, i, i],
+       [-1, -1, i, i, i],
+       [ 0,  0, i, i, i],
+       [ 0,  0, i, i, i],
+       [ 0,  0, i, i, i]]
+
+RDi = [[i, i, -10, i,   +5],
+       [i, i,  -5, +10, i],
+       [0, 0, i,   i,   i],
+       [i, 0, i,   i,   i],
+       [0, i, i,   i,   i]]
+R = np.array([REs, RDi])
+
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.99)
+MDPSolver.run()
+```
+
+==================================================================
+PATRON DE IMPRESION COMUN
+==================================================================
+
+```python
+print('Politica de acciones:')
+for s in range(len(MDPSolver.policy)):
+    print('  Estado {} -> accion {}'.format(
+        SNombres[s], ANombres[MDPSolver.policy[s]]))
+
+print('\nValor esperado por estado:')
+for s in range(len(MDPSolver.V)):
+    print('  {}: {:.4f}'.format(SNombres[s], MDPSolver.V[s]))
+print('Valor medio: {:.4f}'.format(np.mean(MDPSolver.V)))
+```
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  mdptoolbox, PolicyIteration, PolicyIterationModified, ValueIteration,
+  ValueIterationGS, QLearning, MDPSolver, .policy, .V, SNombres,
+  ANombres, P (3D), R (3D), discount, PA/PP/PI/PD/PS/PEs/PDi (matrices
+  de transicion), i = 0 (variable imposibles)
+    -> TEMA 6 (MDP con mdptoolbox)
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- mdptoolbox NO acepta listas: hay que pasar numpy arrays.
+  P = np.array([PA, PP, ...]) (idem R).
+- P[a, f, :] DEBE sumar 1. Si no, mdptoolbox lanza error.
+- Las "posiciones imposibles" (P=0) se pueden marcar con cualquier valor
+  en R, pero por claridad se usa i = 0.
+- discount NO puede ser 1.0; usar 0.9 o 0.99.
+- PolicyIteration y ValueIteration son DETERMINISTAS dado P, R y
+  discount. QLearning NO lo es (depende de muestreo).
+- Si la politica resultante es contraintuitiva, verificar:
+  (1) Que las filas de P suman 1.
+  (2) Que las recompensas son del signo correcto.
+  (3) Que los indices f,c de R coinciden con los de P.
+- Para imprimir politica humanamente legible: SIEMPRE usar
+  SNombres y ANombres como diccionario de mapeo.
+- mdptoolbox.mdp.MDP es la clase abstracta; instancias concretas son
+  PolicyIteration, ValueIteration, QLearning, etc.
+
+==================================================================
+FIN T6 - PROCESOS DE DECISION DE MARKOV
+==================================================================
+==================================================================
+TEMA 7 - REINFORCEMENT LEARNING SOBRE MDPs (RL_MDP)
+==================================================================
+Sesion 1: RL aplicado al problema de rutas con vehiculo
+
+ESTE TEMA ES PROBABLEMENTE EL MAS IMPORTANTE PARA EL EXAMEN
+porque EjerFinal/RL_MDP/ reutiliza estas mismas clases.
+
+==================================================================
+ARQUITECTURA DEL MODULO RL_MDP (en RL_MDP/)
+==================================================================
+
+JERARQUIA DE CLASES:
+  ElementoEntorno (base)
+    +-- Estado
+    +-- Accion
+
+  Entorno     (lista de estados + lista de acciones + RG)
+  Agente      (lista de acciones + lista de estados + epsilon, etc.)
+
+LOOP CENTRAL DE RL:
+```
+s = Entorno.getEstadoInicial()
+for i in range(Iters):
+    a = Agente.decide(s)
+    [s, r] = Entorno.make(s, a)
+    Agente.setRecompensa(r, s)
+```
+
+==================================================================
+SECCION 1 - MODULO RL_MDP - CLASES BASE
+==================================================================
+
+ElementoEntorno.py (clase base de Estado y Accion):
+```python
+class ElementoEntorno:
+    def __init__(self, nombre):
+        self.nombre = nombre
+        self.index = None
+
+    def getNombre(self):
+        return self.nombre
+
+    def setIndex(self, index):
+        self.index = index
+
+    def getIndex(self):
+        return self.index
+```
+
+Estado.py:
+```python
+from RL_MDP.ElementoEntorno import ElementoEntorno
+
+class Estado(ElementoEntorno):
+    """Clase padre de todos los estados (redefinir para cada problema)."""
+    def __init__(self, nombre):
+        ElementoEntorno.__init__(self, nombre)
+```
+
+Accion.py (clase ABSTRACTA, hay que heredar y redefinir
+getEstadoNuevoRecompensa):
+```python
+from RL_MDP.ElementoEntorno import ElementoEntorno
+
+class Accion(ElementoEntorno):
+    def __init__(self, nombre):
+        ElementoEntorno.__init__(self, nombre)
+
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        """
+        REDEFINIR EN HIJAS.
+        Devuelve [estadoNuevo, recompensa].
+        """
+        pass
+```
+
+==================================================================
+SECCION 2 - MODULO RL_MDP - ENTORNO
+==================================================================
+
+Entorno.py:
+```python
+import random
+
+class Entorno:
+    def __init__(self, listaAcciones, listaEstados, seed=1):
+        # Indexa las acciones (0..Na-1)
+        self.lAcciones = listaAcciones
+        for i in range(len(listaAcciones)):
+            self.lAcciones[i].setIndex(i)
+        # Indexa los estados (0..Ns-1)
+        self.lEstados = listaEstados
+        for i in range(len(listaEstados)):
+            self.lEstados[i].setIndex(i)
+        self.RG = random.Random()
+        self.RG.seed(seed)
+
+    def getListaAcciones(self): return self.lAcciones
+    def getListaEstados(self):  return self.lEstados
+    def getNAcciones(self):     return len(self.lAcciones)
+    def getNEstados(self):      return len(self.lEstados)
+    def getEstadoInicial(self): return self.lEstados[0]
+
+    def make(self, estado, accion):
+        """Aplica la accion: devuelve [estadoNuevo, recompensa]."""
+        return accion.getEstadoNuevoRecompensa(estado, self.lEstados, self.RG)
+```
+
+==================================================================
+SECCION 3 - MODULO RL_MDP - AGENTE
+==================================================================
+
+Agente.py: el corazon del RL. Estima P y R a partir de muestreo,
+resuelve el MDP con PolicyIteration y decide con epsilon-greedy.
+
+```python
+import numpy as np
+import mdptoolbox
+import random
+
+class Agente:
+    def __init__(self, listaAcciones, listaEstados,
+                  seed, eps=0.1, epsFactor=1):
+        """
+        Parametros:
+          - listaAcciones, listaEstados: indexadas por el Entorno.
+          - seed: semilla para la aleatoriedad del agente.
+          - eps: probabilidad de exploracion (default 0.1).
+          - epsFactor: factor multiplicativo de eps en cada iteracion.
+        """
+        self.lAcciones = listaAcciones
+        self.lEstados = listaEstados
+        self.Na = len(listaAcciones)
+        self.Ns = len(listaEstados)
+        self.RG = random.Random()
+        self.RG.seed(seed)
+        self.eps = eps
+        self.epsFactor = epsFactor
+
+        self.ite = 0    # iteraciones
+
+        # Contadores y estimaciones (matrices Ns x Ns por accion)
+        self.C = [None]*self.Na    # conteos
+        self.P = [None]*self.Na    # probabilidades estimadas
+        self.R = [None]*self.Na    # recompensas estimadas
+        self.k = [None]*self.Na    # numero de muestras por (s, s')
+        p = 1/self.Ns               # prob uniforme inicial
+        for ia in range(self.Na):
+            self.C[ia] = np.zeros([self.Ns, self.Ns]).tolist()
+            self.P[ia] = (np.zeros([self.Ns, self.Ns]) + p).tolist()
+            self.R[ia] = np.zeros([self.Ns, self.Ns]).tolist()
+            self.k[ia] = np.zeros([self.Ns, self.Ns]).tolist()
+
+        self.prevEst = None
+        self.currAcc = None
+        self.MDP = None
+
+    def setRecompensa(self, r, estadoNuevo):
+        """Feedback del entorno; actualiza R[a][s][s'] y P[a][s][s']."""
+        s = estadoNuevo.getIndex()
+        a = self.currAcc
+        prev = self.prevEst
+
+        # Recompensa media incremental (Q = Q + (1/k)*(r - Q))
+        Q = self.R[a][prev][s]
+        k = self.k[a][prev][s] + 1
+        self.R[a][prev][s] = Q + (1/k)*(r - Q)
+        self.k[a][prev][s] = k
+
+        # Probabilidad estimada por conteo
+        self.C[a][prev][s] += 1
+        Cs = sum(self.C[a][prev])
+        for isp in range(self.Ns):
+            self.P[a][prev][isp] = self.C[a][prev][isp] / Cs
+
+        # Recalcular politica
+        self.MDP = self._calculaPolitica(np.array(self.P), np.array(self.R))
+
+    def _calculaPolitica(self, P, R):
+        MDP = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.99)
+        MDP.run()
+        return MDP
+
+    def _hayExploracion(self):
+        return self.eps * (self.epsFactor**self.ite) > self.RG.uniform(0, 1)
+
+    def _exploracion(self):
+        return self.RG.randint(0, self.Na - 1)
+
+    def decide(self, estadoActual):
+        """Devuelve la accion a tomar (epsilon-greedy)."""
+        self.ite += 1
+        estado = estadoActual.getIndex()
+        if self._hayExploracion() or self.MDP is None:
+            accion = self._exploracion()
+        else:
+            accion = self.MDP.policy[estado]
+        self.currAcc = accion
+        self.prevEst = estado
+        return self.lAcciones[accion]
+
+    def getMDP(self): return self.MDP
+    def printR(self): self._printInfo(self.R)
+    def printP(self): self._printInfo(self.P)
+    def _printInfo(self, I):
+        for i in range(len(I)):
+            print('Action {}'.format(self.lAcciones[i].getNombre()))
+            for j in range(self.Ns):
+                print('Desde estado {}:'.format(self.lEstados[j].getNombre()), end='')
+                for e in I[i][j]:
+                    print(' {:6.4f}'.format(e).replace('.0000', '     '), end='')
+                print('')
+```
+
+==================================================================
+SECCION 4 - PROBLEMA RUTAS: DEFINICION DEL DOMINIO
+==================================================================
+
+EstadoVehiculo.py - Estado concreto (cuartos de gasolina):
+```python
+from RL_MDP.Estado import Estado
+
+class EstadoVehiculo(Estado):
+    def __init__(self, nombre, cuartosGas):
+        Estado.__init__(self, nombre)
+        self.cuartosGas = cuartosGas
+
+    def getCuartosGas(self):
+        return self.cuartosGas
+```
+
+Ruta.py - Acciones concretas (rutas con consumo y recompensa):
+```python
+from RL_MDP.Accion import Accion
+
+class Ruta(Accion):
+    """Accion abstracta para rutas. Hijas redefinen getRecompensa."""
+    def __init__(self, nombre, cuartosGas, penaNoGas):
+        Accion.__init__(self, nombre)
+        self.cGas = cuartosGas         # int constante o string a eval con RG
+        self.penaNoGas = penaNoGas     # penalizacion por quedarse sin gas
+
+    def getCuartosGas(self, RG):
+        if isinstance(self.cGas, int):
+            return self.cGas
+        if isinstance(self.cGas, str):
+            return eval(self.cGas)
+
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        gasTiene = estadoActual.getCuartosGas()
+        gasNecesita = self.getCuartosGas(RG)
+        cuartosTrasRuta = min([4, gasTiene - gasNecesita])
+
+        if cuartosTrasRuta < 0:                   # se queda sin gas
+            return [self._estadoCuartos(listaEstados, 0), self.penaNoGas]
+
+        estadoTras = self._estadoCuartos(listaEstados, cuartosTrasRuta)
+        recompensa = self.getRecompensa(RG, estadoActual, estadoTras)
+        return [estadoTras, recompensa]
+
+    def _estadoCuartos(self, listaEstados, cuartos):
+        for e in listaEstados:
+            if e.getCuartosGas() == cuartos:
+                return e
+
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        pass
+
+class RutaUniforme(Ruta):
+    """Recompensa ~ Uniform(a, b) (independiente del estado)."""
+    def __init__(self, nombre, cuartosGas, penaNoGas, a, b):
+        Ruta.__init__(self, nombre, cuartosGas, penaNoGas)
+        self.a = a; self.b = b
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        return RG.uniform(self.a, self.b)
+
+class RutaNormal(Ruta):
+    """Recompensa ~ Normal(m, d) (independiente del estado)."""
+    def __init__(self, nombre, cuartosGas, penaNoGas, m, d):
+        Ruta.__init__(self, nombre, cuartosGas, penaNoGas)
+        self.m = m; self.d = d
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        return RG.normalvariate(self.m, self.d)
+
+class RutaGas(Ruta):
+    """Ir a la gasolinera: cuartos=-4 (rellena), recompensa=0."""
+    def __init__(self, nombre):
+        Ruta.__init__(self, nombre, cuartosGas=-4, penaNoGas=None)
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        return 0
+```
+
+==================================================================
+SECCION 5 - SCRIPT PRINCIPAL DE RL (T7_S1_A_RL_MDP_Rutas)
+==================================================================
+
+```python
+from Ruta import RutaUniforme, RutaNormal, RutaGas
+from EstadoVehiculo import EstadoVehiculo
+from RL_MDP.Entorno import Entorno
+from RL_MDP.Agente import Agente
+import matplotlib.pyplot as plt
+import numpy as np
+
+# 1) Definir la lista de acciones (rutas)
+penaNoGas = -1
+Ru1 = RutaUniforme('U0_10', cuartosGas=1, penaNoGas=penaNoGas, a=0, b=10)
+Ru2 = RutaUniforme('U5_9',
+                    cuartosGas='max([1, int(RG.normalvariate(1, 1))])',
+                    penaNoGas=penaNoGas, a=5, b=9)
+Ru3 = RutaNormal('N5_2', cuartosGas=1, penaNoGas=penaNoGas, m=5, d=2)
+Ru4 = RutaNormal('N9_1', cuartosGas=2, penaNoGas=penaNoGas, m=9, d=1)
+Ru5 = RutaNormal('N6_2',
+                  cuartosGas='0 if RG.random() < 0.1 else 1',
+                  penaNoGas=penaNoGas, m=6, d=2)
+RuG = RutaGas('Gas')
+lRutas = [Ru1, Ru2, Ru3, Ru4, Ru5, RuG]
+
+# 2) Definir la lista de estados (un EstadoVehiculo por cada cuarto de gas)
+lEstadosVehiculo = [EstadoVehiculo('C{}'.format(c), c) for c in range(4+1)]
+
+# 3) Entorno y Agente
+Transporte = Entorno(listaAcciones=lRutas, listaEstados=lEstadosVehiculo,
+                      seed=1)
+Conductor = Agente(listaAcciones=Transporte.getListaAcciones(),
+                    listaEstados =Transporte.getListaEstados(),
+                    seed=1, eps=0.1, epsFactor=1)
+
+# 4) Bucle RL
+Iters = 10000
+Rs, As = [], []
+s = Transporte.getEstadoInicial()
+for i in range(Iters):
+    a = Conductor.decide(s)
+    [s, r] = Transporte.make(s, a)
+    Conductor.setRecompensa(r, s)
+    As.append(a); Rs.append(r)
+
+# 5) Resultados
+Conductor.printP()
+print('Recompensa media:', np.mean(Rs))
+
+MDP = Conductor.getMDP()
+lAcciones = Transporte.getListaAcciones()
+print('Politica:')
+for s in range(len(MDP.policy)):
+    print('  Estado {} -> accion {}'.format(
+        lEstadosVehiculo[s].getNombre(),
+        lAcciones[MDP.policy[s]].getNombre()))
+```
+
+==================================================================
+SECCION 6 - VISUALIZACIONES TIPICAS
+==================================================================
+
+RECOMPENSA MEDIA POR ITERACION:
+```python
+RMediaItera = []; suma = 0
+for i in range(len(Rs)):
+    suma += Rs[i]
+    RMediaItera.append(suma / (i+1))
+
+plt.figure()
+plt.plot(range(len(Rs)), RMediaItera)
+plt.grid(); plt.title('RL_MDP')
+plt.xlabel('Iteracion'); plt.ylabel('Recompensa media')
+```
+
+PROPORCION DE ACCIONES POR ITERACION:
+```python
+plt.figure()
+for a in range(Transporte.getNAcciones()):
+    suma = 0
+    aMedia = []
+    for i in range(len(As)):
+        if a == As[i].getIndex():
+            suma += 1
+        aMedia.append(suma / (i+1))
+    plt.plot(range(len(Rs)), aMedia, label=lAcciones[a].getNombre())
+plt.legend(); plt.grid()
+plt.xlabel('Iteracion'); plt.ylabel('Proporcion de la accion')
+plt.savefig('RL_MDP_ProporcionAccion.pdf')
+```
+
+==================================================================
+SECCION 7 - EXTENSIONES TIPICAS (T7_S1_A Ej.1, EjerFinal)
+==================================================================
+
+Patron tipico de ejercicio en este tema (y en EjerFinal):
+
+1. ANADIR INFO AL ESTADO: subclase de EstadoVehiculo que ademas de
+   cuartosGas almacene "pinchado" (bool) u otra dimension.
+   Habra que recombinar estados (cuartos x pinchazo -> 2*5 = 10 estados).
+
+```python
+class EstadoVehiculoPinchazo(Estado):
+    def __init__(self, nombre, cuartosGas, pinchado):
+        Estado.__init__(self, nombre)
+        self.cuartosGas = cuartosGas
+        self.pinchado = pinchado
+    def getCuartosGas(self): return self.cuartosGas
+    def estaPinchado(self):  return self.pinchado
+```
+
+2. ANADIR ACCIONES: subclase de Ruta para Taller, con cuartosGas=4
+   (deja sin gas) y recompensa=0 (o positiva si reparar es deseable).
+
+```python
+class RutaTaller(Ruta):
+    def __init__(self, nombre):
+        Ruta.__init__(self, nombre, cuartosGas=4, penaNoGas=None)
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        # Buscar el estado con cuartos=0 y pinchado=False
+        for e in listaEstados:
+            if e.getCuartosGas() == 0 and not e.estaPinchado():
+                return [e, 0]
+```
+
+3. MODIFICAR RECOMPENSAS: si esta pinchado, las recompensas de rutas
+   normales valen la mitad. Reescribir getRecompensa en cada hija para
+   leer estadoActual.estaPinchado() y reducir.
+
+4. PROBABILIDAD DE PINCHAZO: dentro de getEstadoNuevoRecompensa de las
+   rutas, decidir con RG.random() si tras la ruta queda pinchado.
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  RL_MDP, Agente, Entorno, Estado, Accion, ElementoEntorno,
+  EstadoVehiculo, Ruta, RutaUniforme, RutaNormal, RutaGas, RutaTaller,
+  cuartosGas, penaNoGas, getEstadoNuevoRecompensa, getRecompensa,
+  getCuartosGas, setRecompensa(r, estadoNuevo), decide(s),
+  getEstadoInicial, getListaAcciones, getListaEstados, getMDP,
+  eps, epsFactor, _hayExploracion, _exploracion, MDP.policy
+    -> TEMA 7 o EjerFinal con RL_MDP
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- listaAcciones y listaEstados deben llegar al Entorno SIN haber sido
+  indexadas; el constructor de Entorno llama a setIndex(i).
+- Cuando creas una clase hija de Ruta, OBLIGATORIO redefinir
+  getRecompensa(self, RG, estadoActual, estadoTrasAccion). Si no,
+  devuelve None y revienta el agente.
+- min([4, gasTiene - gasNecesita]): el 4 es el cap maximo (4 cuartos =
+  tanque lleno). Si tu problema tiene otro cap, cambialo.
+- La gasolinera tiene cuartosGas=-4 (es decir, recupera 4 cuartos: el
+  signo se interpreta como "consumo negativo").
+- MDPSolver.policy es un array de INDICES de accion (no objetos Accion).
+  Para imprimir nombre usar lAcciones[MDP.policy[s]].getNombre().
+- eps*(epsFactor**ite) tiene que decaer si epsFactor < 1 para que el
+  agente exploite mas con el tiempo. epsFactor=1 mantiene exploracion
+  constante (la tipica del curso).
+- El Estado del Vehiculo se identifica por su cuartosGas en
+  _estadoCuartos (busqueda lineal); si hay dos estados con los mismos
+  cuartos (p.ej. pinchado/no pinchado), hay que extender la busqueda.
+- accion.getEstadoNuevoRecompensa devuelve [estado, recompensa] como
+  LISTA, no tupla.
+
+==================================================================
+FIN T7 - REINFORCEMENT LEARNING SOBRE MDPs
+==================================================================
