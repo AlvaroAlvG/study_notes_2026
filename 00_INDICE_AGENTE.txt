@@ -1,0 +1,150 @@
+==================================================================
+INDICE DE CONOCIMIENTO - AGENTE COPILOT AA2 EXAMEN PRACTICO
+==================================================================
+Universidad de Oviedo - Aprendizaje Automatico II
+Convocatoria Ordinaria 2025/2026
+
+Este archivo describe que contiene cada uno de los otros .txt cargados
+en la base de conocimiento del agente. El agente debe consultarlo
+PRIMERO cuando reciba una pregunta, para decidir en que archivo
+buscar el patron de codigo relevante.
+
+==================================================================
+ARCHIVOS DE CONOCIMIENTO DISPONIBLES
+==================================================================
+
+[T1_MultiSalida_Ranking.txt]
+TEMA 1 - Aprendizaje Supervisado Complejo
+  S1 - Introduccion a Problemas Complejos
+       * Datasets multi-etiqueta y multi-regresion
+       * Lectura de datasets multietiqueta
+  S2 - Aprendizaje Multi-Salida
+       * Multi-label learning (clasificacion multietiqueta)
+       * Multi-output regression
+       * Medidas de calidad (hamming, f1, accuracy subset)
+       * Estimacion de calidad (cross-validation)
+       * Ajuste de hiperparametros (GridSearchCV)
+       * Algoritmo RAKEL
+  S3 - Aprendizaje por Ranking
+       * Ranking bipartito (AUC)
+       * Ranking multipartito (C-index)
+       * Ranking por lotes
+
+[T2_Cuantificacion_Importancia.txt]
+TEMA 2 - Cambios en la Distribucion
+  S1 - Cuantificacion
+       * Metodos: CC, AC, PAC, DFX (de quantificationlib)
+       * Estimacion de perdida en cuantificacion
+       * Estimacion de prevalencias
+  S2 - Estimacion de Importancia
+       * Algoritmos de importance estimation
+       * Density Ratio Estimation (DRE)
+       * Modulo IEM propio
+       * Covariate shift
+
+[T3_Semisupervisado.txt]
+TEMA 3 - Aprendizaje Semi-Supervisado
+  S1 - Algoritmos SSL
+       * Self-training
+       * Co-training
+       * Modulo semisuperAA2 propio
+  S2 - Estimacion de Calidad SSL
+       * Metricas con datos etiquetados y no etiquetados
+       * Validacion en escenarios SSL
+
+[T4_NoSupervisado.txt]
+TEMA 4 - Aprendizaje No Supervisado
+  S1 - Datos y Algoritmos
+       * Clustering transductivo (K-means)
+       * Clustering inductivo
+       * Definicion de distancias personalizadas
+  S2 - Calidad / Evaluacion
+       * Silhouette score
+       * Davies-Bouldin index
+       * Calinski-Harabasz index
+       * Otras medidas internas
+
+[T5_Anomalias.txt]
+TEMA 5 - Deteccion de Anomalias
+  S1 - Algoritmos
+       * Deteccion de outliers global
+       * Deteccion de outliers por clase
+       * Novelty detection
+       * Autoencoders para novelty
+
+[T6_Markov.txt]
+TEMA 6 - Procesos de Markov y MDPs
+  S1 - Markov y MDPs
+       * Cadenas de Markov (transiciones, estado estacionario)
+       * Procesos de Decision de Markov (MDP)
+       * Estados, acciones, recompensas
+       * Modulo ApuestaDist/lib propio
+
+[T7_RL_MDP.txt]
+TEMA 7 - Reinforcement Learning sobre MDPs
+  S1 - RL aplicado a rutas
+       * Q-learning
+       * Clases Agente, Entorno, Estado, Accion, ElementoEntorno
+       * Modulo RL_MDP propio
+       * Politicas y convergencia
+
+[EjerFinal_Patrones.txt]
+EJERFINAL - Patrones tipicos de los ejercicios finales
+       * Estructura E1, E2, E3 (cada uno aborda un tema distinto)
+       * Archivos auxiliares de dominio: Ruta.py, EstadoVehiculo.py,
+         PaquetesInversion.py, simpleGen.py
+       * Reutilizacion del modulo RL_MDP del Tema 7
+       * Patrones de combinacion de tecnicas
+
+==================================================================
+PROTOCOLO DE BUSQUEDA DEL AGENTE
+==================================================================
+
+CUANDO el usuario pegue codigo o haga una pregunta:
+
+1. Identifica palabras clave en el codigo o pregunta:
+   - "multietiqueta", "MultiOutputClassifier", "RAKEL" -> Tema 1
+   - "cuantif", "prevalencia", "quantificationlib", "CC", "AC", "DFX" -> Tema 2
+   - "importance", "DRE", "covariate shift" -> Tema 2
+   - "semisup", "self-training", "co-training", "datos no etiquetados" -> Tema 3
+   - "clustering", "KMeans", "silhouette", "Davies-Bouldin" -> Tema 4
+   - "outlier", "novelty", "IsolationForest", "LocalOutlierFactor",
+     "OneClassSVM", "autoencoder" -> Tema 5
+   - "Markov", "MDP", "transiciones", "estado estacionario" -> Tema 6
+   - "Q-learning", "agente", "entorno", "recompensa", "politica",
+     "RL_MDP", "Ruta", "EstadoVehiculo" -> Tema 7 o EjerFinal
+
+2. Consulta el archivo .txt correspondiente PRIMERO.
+
+3. Si la pregunta combina varias tecnicas (tipico de EjerFinal),
+   consulta EjerFinal_Patrones.txt y los .txt de los temas implicados.
+
+4. Cita el archivo y la seccion en la que has basado tu respuesta.
+
+==================================================================
+LIBRERIAS Y MODULOS UTILIZADOS EN EL CURSO
+==================================================================
+
+Estandar:
+  - scikit-learn (sklearn): clasificacion, regresion, clustering,
+    metricas, model_selection, ensemble, neighbors, svm
+  - numpy, pandas, matplotlib
+
+Especifica de la asignatura:
+  - quantificationlib: metodos CC, AC, PAC, DFX para cuantificacion
+  - Modulos propios cargados como subdirectorios:
+      * IEM/ (Importance Estimation Methods) - Tema 2
+      * semisuperAA2/ - Tema 3
+      * ApuestaDist/lib/ - Tema 6
+      * RL_MDP/ - Tema 7 y reutilizado en EjerFinal
+
+==================================================================
+RECORDATORIO FINAL PARA EL AGENTE
+==================================================================
+
+- NO INVENTES funciones que no estan en el material.
+- Si una libreria no la has visto en el material, DILO.
+- El alumno preferira un "no estoy seguro" verificable a una
+  respuesta segura pero incorrecta.
+- Tu respuesta ideal: identificar tema + listar suposiciones +
+  codigo completo y rellenado + lista de cosas a verificar.

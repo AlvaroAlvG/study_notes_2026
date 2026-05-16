@@ -1,0 +1,320 @@
+==================================================================
+TEMA 4 - APRENDIZAJE NO SUPERVISADO (ANS / Clustering)
+==================================================================
+Sesion 1: Algoritmos transductivos e inductivos + distancias custom
+Sesion 2: Medidas de calidad e influencia de atributos
+
+==================================================================
+SECCION 1 - CLUSTERING TRANSDUCTIVO (T4_S1_A)
+==================================================================
+
+CONCEPTO:
+Sistemas que SOLO asignan cluster a los ejemplos de entrenamiento.
+No tienen `predict`, solo `fit_predict`.
+
+ALGORITMOS:
+  - AgglomerativeClustering (sklearn.cluster)
+  - DBSCAN (sklearn.cluster)
+
+IMPORTS Y PATRON BASE:
+```python
+from simpleGen import simpleGen, pintaSimpleClusters
+from sklearn.cluster import AgglomerativeClustering, DBSCAN
+import numpy as np
+import random
+
+RG = random.Random(); RG.seed(1)
+nejemplos = 50
+```
+
+AgglomerativeClustering con barrido de sd:
+```python
+for sd in [0.1, 0.5, 1]:
+    simple = simpleGen(sd=sd)
+    X = simple(RG, nejemplos)
+    CSAC = AgglomerativeClustering(n_clusters=2)
+    clusters = CSAC.fit_predict(X)
+    print('simple sd={}'.format(sd))
+    for label in range(CSAC.n_clusters):
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+    pintaSimpleClusters(clusters, X,
+                         'AgglomerativeClustering sd={}'.format(sd),
+                         'AggClu_sd_{}'.format(sd))
+```
+
+DBSCAN (descarta ejemplos asignandoles cluster -1):
+```python
+simple = simpleGen(sd=1)
+X = simple(RG, nejemplos)
+for eps in [0.5, 0.75, 1]:
+    CSDBS = DBSCAN(eps=eps)
+    clusters = CSDBS.fit_predict(X)
+    print('DBSCAN(eps={})'.format(eps))
+    for label in np.unique(clusters):    # incluye -1 (outliers)
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+```
+
+==================================================================
+SECCION 2 - CLUSTERING INDUCTIVO (T4_S1_B)
+==================================================================
+
+CONCEPTO:
+Sistemas que ademas asignan cluster a ejemplos nuevos.
+Tienen `fit` y `predict` separados.
+
+ALGORITMOS:
+  - KMeans (sklearn.cluster)
+  - MeanShift (sklearn.cluster)
+
+ATRIBUTOS UTILES DESPUES DE fit:
+  - CSKMeans.cluster_centers_   # array con centroides
+  - CSKMeans.n_clusters         # numero de clusters (parametro)
+  - CSMeanShift.cluster_centers_ # idem para MeanShift
+
+PATRON KMeans:
+```python
+from sklearn.cluster import KMeans, MeanShift
+
+for sd in [0.1, 0.5, 1]:
+    simple = simpleGen(sd=sd)
+    X = simple(RG, nejemplos)
+    CSKMeans = KMeans(n_clusters=2, random_state=1)
+    CSKMeans.fit(X)
+    clusters = CSKMeans.predict(X)
+    pintaSimpleClusters(clusters, X,
+                         'KMeans sd={}'.format(sd),
+                         'KMeans_sd_{}'.format(sd),
+                         CSKMeans.cluster_centers_)
+    for label in range(len(CSKMeans.cluster_centers_)):
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+```
+
+PATRON MeanShift (calcula n_clusters automaticamente):
+```python
+simple = simpleGen(sd=1)
+X = simple(RG, nejemplos)
+for bandwidth in [1, 1.25, 1.5, 1.75, 2, None]:
+    CSMeanShift = MeanShift(bandwidth=bandwidth)
+    CSMeanShift.fit(X)
+    clusters = CSMeanShift.predict(X)
+    print('MeanShift bandwidth={}'.format(bandwidth))
+    for label in range(len(CSMeanShift.cluster_centers_)):
+        indices = np.where(clusters == label)[0]
+        print('  Cluster {} Ejemplos:{}'.format(label, len(indices)))
+```
+
+==================================================================
+SECCION 3 - DEFINIR DISTANCIA PERSONALIZADA (T4_S1_C)
+==================================================================
+
+CONCEPTO:
+AgglomerativeClustering acepta `metric=` con una funcion/clase
+callable que recibe X y devuelve la matriz NxN de distancias.
+
+CLASE BASE GENERICA (la del curso, en T4_S1_C):
+```python
+class distancia:
+    """Clase abstracta. Las hijas redefinen _distanciaPar(E1, E2)."""
+    def __call__(self, X):
+        M = np.zeros([len(X), len(X)])
+        for i in range(len(X)-1):
+            for j in range(i+1, len(X)):
+                M[i, j] = self._distanciaPar(X[i], X[j])
+                M[j, i] = M[i, j]
+        return M
+    def _distanciaPar(self, E1, E2):
+        pass
+```
+
+DISTANCIA RADIO (compara las normas euclideas):
+```python
+class distanciaRadio(distancia):
+    def _distanciaPar(self, E1, E2):
+        r1 = sum(v**2 for v in E1) ** 0.5
+        r2 = sum(v**2 for v in E2) ** 0.5
+        return abs(r1 - r2)
+```
+
+DISTANCIA IGUALDAD (std de cada ejemplo, ejercicio T4_S1_C):
+```python
+class distanciaIgualdad(distancia):
+    def _distanciaPar(self, E1, E2):
+        I1 = np.std(E1)
+        I2 = np.std(E2)
+        return abs(I1 - I2)
+```
+
+USO:
+```python
+from simpleGen import concentricoGen
+RG = random.Random(); RG.seed(1)
+conGen = concentricoGen()
+X = conGen(RG, 200, 200)
+
+cluGen = AgglomerativeClustering(n_clusters=2, linkage='average',
+                                   metric=distanciaRadio())
+C = cluGen.fit_predict(X)
+```
+
+NOTA: si usas metric=callable, linkage debe ser 'average', 'complete' o
+'single' (no 'ward', que solo admite 'euclidean').
+
+==================================================================
+SECCION 4 - MEDIDAS DE CALIDAD DE CLUSTERING (T4_S2_A)
+==================================================================
+
+METRICAS QUE NO NECESITAN GROUND TRUTH (las del curso):
+  - silhouette_score        : mayor = mejor
+  - calinski_harabasz_score : mayor = mejor
+  - davies_bouldin_score    : menor = mejor
+
+METRICAS QUE SI NECESITAN GROUND TRUTH (mencionadas, no usadas):
+  rand_score, adjusted_mutual_info_score, homogeneity_score,
+  completeness_score, v_measure_score, fowlkes_mallows_score.
+
+IMPORT:
+```python
+from sklearn.metrics import (silhouette_score, calinski_harabasz_score,
+                              davies_bouldin_score)
+```
+
+PATRON - Barrer bandwidth y calcular las 3 metricas:
+```python
+bandwidths = [bd/10 for bd in range(10, 20+1)]   # 1.0 a 2.0 paso 0.1
+si, ca, da = [], [], []
+for bandwidth in bandwidths:
+    CSMeanShift = MeanShift(bandwidth=bandwidth)
+    CSMeanShift.fit(X)
+    clusters = CSMeanShift.predict(X)
+    n_clusters = len(np.unique(clusters))
+    if n_clusters > 1:                   # las metricas necesitan >=2 clusters
+        si.append(silhouette_score(X, clusters))
+        ca.append(calinski_harabasz_score(X, clusters))
+        da.append(davies_bouldin_score(X, clusters))
+    else:
+        si.append(None); ca.append(None); da.append(None)
+```
+
+SELECCION DEL MEJOR PARAMETRO (T4_S2_A Ej.1):
+```python
+ibest_si = np.argmax(si)   # mayor = mejor
+ibest_ca = np.argmax(ca)   # mayor = mejor
+ibest_da = np.argmin(da)   # menor = mejor
+print('silhouette        mejor bandwidth=', bandwidths[ibest_si])
+print('calinski_harabasz mejor bandwidth=', bandwidths[ibest_ca])
+print('davies_bouldin    mejor bandwidth=', bandwidths[ibest_da])
+```
+
+VISUALIZACION:
+```python
+metricValues = [si, ca, da]
+metricNames = ['silhouette', 'calinski_harabasz', 'davies_bouldin']
+for iMetric in range(3):
+    plt.figure()
+    plt.plot(bandwidths, metricValues[iMetric], marker='x')
+    plt.ylabel(metricNames[iMetric])
+    plt.xlabel('bandwidth')
+    plt.savefig('plots/A_MeanShift_{}'.format(metricNames[iMetric]))
+```
+
+==================================================================
+SECCION 5 - INFLUENCIA DE ATRIBUTOS (T4_S2_B y T4_S2_C)
+==================================================================
+
+CONCEPTO:
+El clustering es muy sensible al numero y relevancia de atributos.
+Patron: usar simpleGen con atrRel/atrNoRel y comparar silhouette
+de KMeans vs AgglomerativeClustering.
+
+VARIAR ATRIBUTOS RELEVANTES:
+```python
+CSKMeans = KMeans(n_clusters=2, random_state=1)
+CSAggclu = AgglomerativeClustering(n_clusters=2)
+sd = 1
+for atrRel in [2, 50, 100]:
+    simple = simpleGen(sd=sd, atrRel=atrRel, atrNoRel=0)
+    X = simple(RG, nejemplos)
+
+    CSKMeans.fit(X)
+    clustersKM = CSKMeans.predict(X)
+    clustersAC = CSAggclu.fit_predict(X)
+
+    siKM = silhouette_score(X, clustersKM)
+    siAC = silhouette_score(X, clustersAC)
+    print('atr rel={:3} no rel=  0 KMeans={:.4f} AggClu={:.4f}'.format(
+        atrRel, siKM, siAC))
+```
+
+VARIAR ATRIBUTOS NO RELEVANTES:
+```python
+for atrNoRel in [50, 100]:
+    simple = simpleGen(sd=1, atrRel=2, atrNoRel=atrNoRel)
+    X = simple(RG, nejemplos)
+    CSKMeans.fit(X); clustersKM = CSKMeans.predict(X)
+    clustersAC = CSAggclu.fit_predict(X)
+    siKM = silhouette_score(X, clustersKM)
+    siAC = silhouette_score(X, clustersAC)
+    print('atr rel=  2 no rel={:3} KMeans={:.4f} AggClu={:.4f}'.format(
+        atrNoRel, siKM, siAC))
+```
+
+INTERPRETACION: anadir atributos NO relevantes degrada la silhouette
+drasticamente. Los atributos relevantes la mantienen estable.
+
+==================================================================
+SECCION 6 - MODULO simpleGen (generador de datasets sinteticos)
+==================================================================
+
+API:
+  simpleGen(sd=1, atrRel=2, atrNoRel=0)
+    -> devuelve una funcion callable f
+    f(RG, nejemplos) -> X (matriz numpy)
+    Genera dos blobs en R^atrRel separados.
+    atrNoRel anade columnas de ruido.
+
+  concentricoGen()
+    -> devuelve una funcion callable f
+    f(RG, nIn, nOut) -> X con anillos concentricos.
+
+  pintaSimpleClusters(clusters, X, titulo, fichero, centers=None)
+    -> dibuja los puntos coloreados por cluster.
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  AgglomerativeClustering, DBSCAN, KMeans, MeanShift, fit_predict
+  (sobre clustering), n_clusters, cluster_centers_, eps (DBSCAN),
+  bandwidth (MeanShift), simpleGen, concentricoGen, distanciaRadio,
+  distanciaIgualdad, silhouette_score, calinski_harabasz_score,
+  davies_bouldin_score, pintaSimpleClusters, atrRel, atrNoRel,
+  np.where(clusters == label), np.unique(clusters)
+    -> TEMA 4
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- AgglomerativeClustering NO tiene predict(); solo fit_predict.
+- KMeans necesita random_state para reproducibilidad.
+- DBSCAN puede devolver cluster -1 (puntos descartados); no confundir
+  con un cluster real al iterar - usar np.unique(clusters) en lugar de
+  range(n_clusters).
+- MeanShift no tiene n_clusters como parametro; se infiere de bandwidth.
+- Las metricas silhouette/CH/DB requieren al menos 2 clusters con
+  >=2 ejemplos cada uno; envolver con if n_clusters > 1.
+- silhouette_score y calinski_harabasz_score son "mayor mejor";
+  davies_bouldin_score es "menor mejor". Usar np.argmax / np.argmin
+  consecuentemente.
+- Para AgglomerativeClustering con metric callable, linkage debe ser
+  'average', 'complete' o 'single' (no 'ward').
+- Atributos NO relevantes (ruido) afectan brutalmente al clustering.
+  Es uno de los puntos didacticos clave del Tema 4.
+
+==================================================================
+FIN T4 - APRENDIZAJE NO SUPERVISADO
+==================================================================

@@ -1,0 +1,396 @@
+==================================================================
+TEMA 3 - APRENDIZAJE SEMI-SUPERVISADO (ASS)
+==================================================================
+Sesion 1: Definicion del problema y algoritmos SSL
+Sesion 2: Estimacion de error y ajuste de parametros en SSL
+
+==================================================================
+CONCEPTO Y CONVENCION
+==================================================================
+
+CONCEPTO:
+En SSL hay ejemplos ETIQUETADOS (Y conocida) y NO ETIQUETADOS (Y desconocida).
+Los algoritmos aprovechan ambos para mejorar el modelo.
+
+CONVENCION DEL CURSO:
+  - En clasificacion, los ejemplos NO etiquetados llevan Y = -1.
+  - Los etiquetados llevan Y = 0, 1, 2, ... (la clase real).
+
+ALGORITMOS USADOS:
+  - sklearn.semi_supervised.LabelPropagation (LP)
+  - sklearn.semi_supervised.LabelSpreading (LS)
+  - sklearn.semi_supervised.SelfTrainingClassifier (ST)
+
+DATASET TIPICO:
+  - Letter Recognition (UCI). Se distinguen 2 letras (p.ej. M vs N).
+  - Carga via SemiSuperDatasets.leeSemiSuperLetter:
+
+```python
+from SemiSuperDatasets.leeSemiSuperLetter import leeSemiSuperLetter
+[XTrSuper, YTrSuper,         # etiquetados de train
+ XTrNoSuper, YTrNoSuper,     # no etiquetados de train (Y serian -1)
+ XTe, YTe] = leeSemiSuperLetter(letras=['M','N'],
+                                 semilla=1,
+                                 propTest=1/3.0,
+                                 propEti=1/100.0)
+```
+
+Nota: XTrSuper, XTrNoSuper, etc. son LISTAS de Python.
+Para concatenar usar el operador `+` directamente.
+La Y de XTrNoSuper ya viene con -1.
+
+==================================================================
+SECCION 1 - PROBLEMA SSL CON LP/LS (T3_S1_A)
+==================================================================
+
+PATRON BASE - Entrenar con etiquetados + no etiquetados:
+```python
+from sklearn.semi_supervised import LabelPropagation, LabelSpreading
+from sklearn.metrics import accuracy_score
+import warnings
+
+LP = LabelPropagation()
+LS = LabelSpreading()
+
+XTrSuNoSu = XTrSuper + XTrNoSuper       # listas concatenadas
+YTrSuNoSu = YTrSuper + YTrNoSuper       # YTrNoSuper son -1
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    LP.fit(XTrSuNoSu, YTrSuNoSu)
+    P = LP.predict(XTe)
+    print('Accuracy LP:', accuracy_score(YTe, P))
+
+    LS.fit(XTrSuNoSu, YTrSuNoSu)
+    P = LS.predict(XTe)
+    print('Accuracy LS:', accuracy_score(YTe, P))
+```
+
+VARIACION - Aumentar proporcion de no etiquetados y graficar acierto:
+```python
+PENS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]
+ntrNoSuper = len(XTrNoSuper)
+LPAcs = []; LSAcs = []; nNoSupers = []
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    for PNS in PENS:
+        nNoSuper = int(ntrNoSuper * PNS)
+        nNoSupers.append(nNoSuper)
+        XTr = XTrSuper + XTrNoSuper[:nNoSuper]
+        YTr = YTrSuper + YTrNoSuper[:nNoSuper]
+        LP.fit(XTr, YTr); LPAcs.append(accuracy_score(YTe, LP.predict(XTe)))
+        LS.fit(XTr, YTr); LSAcs.append(accuracy_score(YTe, LS.predict(XTe)))
+
+import matplotlib.pyplot as plt
+plt.figure()
+plt.plot(nNoSupers, LPAcs, label='LabelPropagation')
+plt.plot(nNoSupers, LSAcs, label='LabelSpreading')
+plt.xlabel('Ejemplos no etiquetados'); plt.ylabel('Acierto')
+plt.legend(); plt.savefig('LP_LS_Letter_MN.pdf')
+```
+
+EJERCICIO TIPICO - Comparar 4 escenarios A/B/C/D (T3_S1_A Ej.1):
+  A) Solo etiquetados de la clase objetivo (clasico supervisado)
+  B) Etiquetados + no etiquetados de la clase objetivo (SSL clasico)
+  C) Etiquetados de la objetivo + no etiquetados de OTRA clase
+  D) Etiquetados + no etiquetados de la objetivo + no etiq. de otra clase
+
+```python
+# Dos juegos de letras: M/N (objetivo) y W/Z (otras)
+[XTrMNSuper, YTrMNSuper, XTrMNNoSuper, YTrMNNoSuper,
+ XTeMN, YTeMN] = leeSemiSuperLetter(['M','N'], semilla=1,
+                                     propTest=1/3.0, propEti=1/100.0)
+[XTrWZSuper, YTrWZSuper, XTrWZNoSuper, YTrWZNoSuper,
+ XTeWZ, YTeWZ] = leeSemiSuperLetter(['W','Z'], semilla=1,
+                                     propTest=0, propEti=0)
+
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore')
+    for nombre, XTr, YTr in [
+        ('A) solo MN etiquetados',           XTrMNSuper,                    YTrMNSuper),
+        ('B) MN etiq + MN no etiq',          XTrMNSuper + XTrMNNoSuper,     YTrMNSuper + YTrMNNoSuper),
+        ('C) MN etiq + WZ no etiq',          XTrMNSuper + XTrWZNoSuper,     YTrMNSuper + YTrWZNoSuper),
+        ('D) MN etiq + MN no + WZ no',       XTrMNSuper + XTrMNNoSuper + XTrWZNoSuper,
+                                              YTrMNSuper + YTrMNNoSuper + YTrWZNoSuper),
+    ]:
+        LS.fit(XTr, YTr)
+        print('{}: Accuracy={:.4f}'.format(nombre,
+              accuracy_score(YTeMN, LS.predict(XTeMN))))
+```
+
+==================================================================
+SECCION 2 - PARAMETROS DE LP/LS (T3_S1_B)
+==================================================================
+
+PARAMETROS CLAVE:
+  - kernel: 'knn' o 'rbf'
+  - gamma: float, para kernel rbf
+  - n_neighbors: int, para kernel knn
+  - alpha: float [0,1], SOLO para LabelSpreading
+  - max_iter: int (subir a 1000 si hay warnings de convergencia)
+
+VARIANTES TIPICAS A COMPARAR:
+```python
+LP1 = LabelPropagation(kernel='rbf', gamma=1, max_iter=1000)
+LP2 = LabelPropagation(kernel='knn', n_neighbors=3, max_iter=1000)
+LS1 = LabelSpreading(kernel='rbf', gamma=1, alpha=0.8, max_iter=1000)
+LS2 = LabelSpreading(kernel='knn', n_neighbors=3, alpha=0.1, max_iter=1000)
+```
+
+BARRIDO DE n_neighbors (T3_S1_B Ej.1):
+```python
+XTr = XTrSuper + XTrNoSuper
+YTr = YTrSuper + YTrNoSuper
+
+vecinos = list(range(1, len(XTe[0])*2 + 1))  # 1 hasta 2*n_atributos
+LSAcs = []
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    for nn in vecinos:
+        LS = LabelSpreading(kernel='knn', n_neighbors=nn,
+                             alpha=0.1, max_iter=1000)
+        LS.fit(XTr, YTr)
+        LSAcs.append(accuracy_score(YTe, LS.predict(XTe)))
+        print('knn={:2} acierto: {:.4f}'.format(nn, LSAcs[-1]))
+```
+
+==================================================================
+SECCION 3 - MODULO semisuperAA2 (clases auxiliares)
+==================================================================
+
+ssAccuracy.py:
+  Calcula accuracy ignorando los ejemplos con Y == -1.
+
+```python
+def ssAccuracy(Y, P):
+    Yf, Pf = [], []
+    for r in range(len(Y)):
+        if Y[r] != -1:
+            Yf.append(Y[r])
+            Pf.append(P[r])
+    return accuracy_score(Yf, Pf)
+```
+
+USO: como scoring en cross_val_score / GridSearchCV cuando los folds
+incluyen ejemplos no etiquetados:
+```python
+from semisuperAA2.ssAccuracy import ssAccuracy
+from sklearn.metrics import make_scorer
+make_scorer(ssAccuracy, greater_is_better=True)
+```
+
+concatenaNE.py:
+  Subclases de LabelPropagation/LabelSpreading que en cada `fit` concatenan
+  un conjunto FIJO de no etiquetados. Util para CV donde los no etiquetados
+  no deben rotar entre folds.
+
+```python
+class concatenaNE_LP(LabelPropagation):
+    def __init__(self, XNe=None, kernel='rbf', *, gamma=20, n_neighbors=7,
+                  max_iter=1000, tol=0.001, n_jobs=None):
+        super().__init__(kernel, gamma=gamma, n_neighbors=n_neighbors,
+                          max_iter=max_iter, tol=tol, n_jobs=n_jobs)
+        self.XNe = XNe   # se almacena como cadena: XTrNoSuper.__str__()
+
+    def fit(self, X, Y):
+        if self.XNe is None:
+            return self.fit(X, Y)
+        X = np.array(X); XNe = eval(self.XNe)
+        XA = np.concatenate([X, XNe])
+        Y = np.array(Y); YNe = [-1]*len(XNe)
+        YA = np.concatenate([Y, YNe])
+        return LabelPropagation.fit(self, XA, YA)
+```
+(class concatenaNE_LS es la version analoga para LabelSpreading)
+
+==================================================================
+SECCION 4 - ESTIMACION DEL ERROR EN SSL (T3_S2_A)
+==================================================================
+
+Hay DOS modos de hacer cross-validation cuando hay no etiquetados:
+
+MODO A - Repartir no etiquetados ENTRE los folds:
+```python
+from sklearn.model_selection import cross_val_score
+from semisuperAA2.ssAccuracy import ssAccuracy
+
+X = XTrSuper + XTrNoSuper
+Y = YTrSuper + YTrNoSuper            # incluye -1 en los no etiquetados
+
+LP = LabelPropagation()
+PCVA = cross_val_score(LP, X, Y, scoring=make_scorer(ssAccuracy), cv=3)
+print('Modo A Accuracy:', np.mean(PCVA))
+```
+
+MODO B - Usar SIEMPRE TODOS los no etiquetados (no rotan):
+```python
+from semisuperAA2.concatenaNE import concatenaNE_LP
+
+X = XTrSuper                          # solo etiquetados
+Y = YTrSuper
+ConLP = concatenaNE_LP(XTrNoSuper)    # los no etiq. van como atributo fijo
+PCVB = cross_val_score(ConLP, X, Y, scoring=make_scorer(accuracy_score), cv=3)
+print('Modo B Accuracy:', np.mean(PCVB))
+```
+
+ELEGIR MEJOR MODO COMPARANDO CON TEST REAL (T3_S2_A Ej.2):
+```python
+# Test "ground truth"
+LS.fit(XTrSuper + XTrNoSuper, YTrSuper + YTrNoSuper)
+AccTest = accuracy_score(YTe, LS.predict(XTe))
+
+DisA = abs(AccTest - np.mean(PCVA))
+DisB = abs(AccTest - np.mean(PCVB))
+print('Mejor modo:', 'A' if DisA < DisB else 'B')
+```
+
+==================================================================
+SECCION 5 - OPTIMIZACION DE PARAMETROS CON GridSearchCV (T3_S2_B)
+==================================================================
+
+PROBLEMA: GridSearchCV usa cv que rota tests incluyendo no etiquetados.
+La metrica tiene que IGNORAR los -1 -> usar ssAccuracy.
+
+PATRON LP con GridSearch:
+```python
+from sklearn.model_selection import GridSearchCV
+LP = LabelPropagation(kernel='knn', n_neighbors=7, max_iter=1000)
+LPGS = GridSearchCV(LP,
+                     {'n_neighbors': [8, 16, 32]},
+                     scoring=make_scorer(ssAccuracy, greater_is_better=True),
+                     cv=3)
+LPGS.fit(XTrSuNoSu, YTrSuNoSu)
+P = LPGS.predict(XTe)
+LPGSAc = accuracy_score(YTe, P)
+```
+
+PATRON LS con GridSearch + concatenaNE (no etiquetados FIJOS):
+```python
+LS = concatenaNE_LS(XTrNoSuper, kernel='knn')
+GSLS = GridSearchCV(LS,
+                     {'n_neighbors': [8, 16, 32]},
+                     scoring=make_scorer(accuracy_score, greater_is_better=True),
+                     cv=3)
+GSLS.fit(XTrSuNoSu, YTrSuNoSu)
+LSGSAc = accuracy_score(YTe, GSLS.predict(XTe))
+```
+
+VISUALIZACION DE FOLDS - StratifiedKFold (T3_S2_B):
+```python
+from sklearn.model_selection import StratifiedKFold
+import numpy as np
+
+SplitsFolds = StratifiedKFold(n_splits=3, shuffle=True, random_state=1)
+X = np.array(XTrSuper + XTrNoSuper)
+Y = np.array(YTrSuper + YTrNoSuper)
+folds = SplitsFolds.split(X, Y)
+for i, (train_index, test_index) in enumerate(folds):
+    fX, fY = X[test_index, :], Y[test_index]
+    # dibujar / inspeccionar fold i
+```
+
+EXPERIMENTO BARRIDO DE SEMILLAS (T3_S2_B Ej.1):
+```python
+semillas = list(range(1, 21))
+LSMejoraGS = []; VecesMejoraGS = 0
+
+for semilla in semillas:
+    [XTrSuper, YTrSuper, XTrNoSuper, YTrNoSuper,
+     XTe, YTe] = leeSemiSuperLetter(['M','N'], semilla=semilla,
+                                     propTest=1/3.0, propEti=3/100.0)
+    XTrSuNoSu = XTrSuper + XTrNoSuper
+    YTrSuNoSu = YTrSuper + YTrNoSuper
+
+    LS = concatenaNE_LS(XTrNoSuper, kernel='knn')
+    GSLS = GridSearchCV(LS, {'n_neighbors':[8,16,32]},
+                         scoring=make_scorer(accuracy_score), cv=3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        LS.fit(XTrSuNoSu, YTrSuNoSu)
+        LSAc = accuracy_score(YTe, LS.predict(XTe))
+        GSLS.fit(XTrSuNoSu, YTrSuNoSu)
+        LSGSAc = accuracy_score(YTe, GSLS.predict(XTe))
+    MejoraGS = LSGSAc - LSAc
+    LSMejoraGS.append(MejoraGS)
+    if MejoraGS > 0:
+        VecesMejoraGS += 1
+    print('Semilla={:2}  LS={:.4f}  LS_GS={:.4f}  mejora={:+.4f}'.format(
+        semilla, LSAc, LSGSAc, MejoraGS))
+
+print('Mejora media:', sum(LSMejoraGS)/len(semillas))
+print('Mejora en {:.1f}% de los experimentos'.format(
+    100*VecesMejoraGS/len(semillas)))
+```
+
+==================================================================
+SECCION 6 - LabelPropagation EN PROBLEMA SINTETICO (T3_S1_PreSesion)
+==================================================================
+
+Caso didactico: 2 clases linealmente separables con un hueco.
+Solo se etiquetan dos vertices opuestos; el resto se etiqueta con -1.
+
+```python
+def getArribaAbajo(soloEtiquetaVertices=False):
+    X = []; Y = []
+    nPuntos = 20
+    for ix1 in range(nPuntos):
+        x1 = ix1/nPuntos
+        for ix2 in range(nPuntos):
+            x2 = ix2/nPuntos
+            if 0.4 < x2 < 0.6:
+                continue
+            X.append([x1, x2])
+            if soloEtiquetaVertices:
+                Y.append(-1)
+            else:
+                Y.append(1 if x2 > 0.5 else 0)
+    if soloEtiquetaVertices:
+        Y[0] = 0; Y[-1] = 1
+    return [np.array(X), np.array(Y)]
+
+[XTr, YTr] = getArribaAbajo(soloEtiquetaVertices=True)
+[XTe, YTe] = getArribaAbajo()
+
+LP = LabelPropagation()
+LP.fit(XTr, YTr)
+P = LP.predict(XTe)
+print('Accuracy:', accuracy_score(YTe, P))
+```
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  LabelPropagation, LabelSpreading, SelfTrainingClassifier,
+  leeSemiSuperLetter, SemiSuperDatasets, ssAccuracy, concatenaNE_LP,
+  concatenaNE_LS, semisupervisado, XTrSuper, XTrNoSuper, Y=-1,
+  propEti, propTest, kernel='knn'/'rbf', alpha (en LS),
+  warnings.catch_warnings  (para silenciar SSL warnings)
+    -> TEMA 3
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- LP/LS suelen lanzar warnings de convergencia. Envolver con
+  warnings.catch_warnings() + simplefilter("ignore"), o subir max_iter
+  a 1000.
+- LP NO tiene parametro alpha. LS si lo tiene.
+- En LP/LS con kernel='knn', NO usar gamma; con kernel='rbf', NO usar
+  n_neighbors.
+- Los no etiquetados llevan Y=-1, NO Y=NaN ni Y=None.
+- En cross-validation con no etiquetados rotando, usar metrica
+  ssAccuracy. Con accuracy_score se contarian los -1 como errores.
+- concatenaNE_LS recibe XNe como CADENA (XTrNoSuper.__str__()) en
+  algunos casos, o directamente la lista (depende de la version).
+  Mira la firma del init de la version que tengas.
+- skmultilearn NO se usa en T3, es de T1.
+- Para que GridSearchCV de SSL no se vea afectado por los -1, hay
+  dos estrategias: (A) repartir no-etiq entre folds + scoring
+  ssAccuracy, o (B) fijar los no-etiq con concatenaNE_* y usar
+  accuracy_score normal.
+
+==================================================================
+FIN T3 - APRENDIZAJE SEMI-SUPERVISADO
+==================================================================

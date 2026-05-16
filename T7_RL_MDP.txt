@@ -1,0 +1,466 @@
+==================================================================
+TEMA 7 - REINFORCEMENT LEARNING SOBRE MDPs (RL_MDP)
+==================================================================
+Sesion 1: RL aplicado al problema de rutas con vehiculo
+
+ESTE TEMA ES PROBABLEMENTE EL MAS IMPORTANTE PARA EL EXAMEN
+porque EjerFinal/RL_MDP/ reutiliza estas mismas clases.
+
+==================================================================
+ARQUITECTURA DEL MODULO RL_MDP (en RL_MDP/)
+==================================================================
+
+JERARQUIA DE CLASES:
+  ElementoEntorno (base)
+    +-- Estado
+    +-- Accion
+
+  Entorno     (lista de estados + lista de acciones + RG)
+  Agente      (lista de acciones + lista de estados + epsilon, etc.)
+
+LOOP CENTRAL DE RL:
+```
+s = Entorno.getEstadoInicial()
+for i in range(Iters):
+    a = Agente.decide(s)
+    [s, r] = Entorno.make(s, a)
+    Agente.setRecompensa(r, s)
+```
+
+==================================================================
+SECCION 1 - MODULO RL_MDP - CLASES BASE
+==================================================================
+
+ElementoEntorno.py (clase base de Estado y Accion):
+```python
+class ElementoEntorno:
+    def __init__(self, nombre):
+        self.nombre = nombre
+        self.index = None
+
+    def getNombre(self):
+        return self.nombre
+
+    def setIndex(self, index):
+        self.index = index
+
+    def getIndex(self):
+        return self.index
+```
+
+Estado.py:
+```python
+from RL_MDP.ElementoEntorno import ElementoEntorno
+
+class Estado(ElementoEntorno):
+    """Clase padre de todos los estados (redefinir para cada problema)."""
+    def __init__(self, nombre):
+        ElementoEntorno.__init__(self, nombre)
+```
+
+Accion.py (clase ABSTRACTA, hay que heredar y redefinir
+getEstadoNuevoRecompensa):
+```python
+from RL_MDP.ElementoEntorno import ElementoEntorno
+
+class Accion(ElementoEntorno):
+    def __init__(self, nombre):
+        ElementoEntorno.__init__(self, nombre)
+
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        """
+        REDEFINIR EN HIJAS.
+        Devuelve [estadoNuevo, recompensa].
+        """
+        pass
+```
+
+==================================================================
+SECCION 2 - MODULO RL_MDP - ENTORNO
+==================================================================
+
+Entorno.py:
+```python
+import random
+
+class Entorno:
+    def __init__(self, listaAcciones, listaEstados, seed=1):
+        # Indexa las acciones (0..Na-1)
+        self.lAcciones = listaAcciones
+        for i in range(len(listaAcciones)):
+            self.lAcciones[i].setIndex(i)
+        # Indexa los estados (0..Ns-1)
+        self.lEstados = listaEstados
+        for i in range(len(listaEstados)):
+            self.lEstados[i].setIndex(i)
+        self.RG = random.Random()
+        self.RG.seed(seed)
+
+    def getListaAcciones(self): return self.lAcciones
+    def getListaEstados(self):  return self.lEstados
+    def getNAcciones(self):     return len(self.lAcciones)
+    def getNEstados(self):      return len(self.lEstados)
+    def getEstadoInicial(self): return self.lEstados[0]
+
+    def make(self, estado, accion):
+        """Aplica la accion: devuelve [estadoNuevo, recompensa]."""
+        return accion.getEstadoNuevoRecompensa(estado, self.lEstados, self.RG)
+```
+
+==================================================================
+SECCION 3 - MODULO RL_MDP - AGENTE
+==================================================================
+
+Agente.py: el corazon del RL. Estima P y R a partir de muestreo,
+resuelve el MDP con PolicyIteration y decide con epsilon-greedy.
+
+```python
+import numpy as np
+import mdptoolbox
+import random
+
+class Agente:
+    def __init__(self, listaAcciones, listaEstados,
+                  seed, eps=0.1, epsFactor=1):
+        """
+        Parametros:
+          - listaAcciones, listaEstados: indexadas por el Entorno.
+          - seed: semilla para la aleatoriedad del agente.
+          - eps: probabilidad de exploracion (default 0.1).
+          - epsFactor: factor multiplicativo de eps en cada iteracion.
+        """
+        self.lAcciones = listaAcciones
+        self.lEstados = listaEstados
+        self.Na = len(listaAcciones)
+        self.Ns = len(listaEstados)
+        self.RG = random.Random()
+        self.RG.seed(seed)
+        self.eps = eps
+        self.epsFactor = epsFactor
+
+        self.ite = 0    # iteraciones
+
+        # Contadores y estimaciones (matrices Ns x Ns por accion)
+        self.C = [None]*self.Na    # conteos
+        self.P = [None]*self.Na    # probabilidades estimadas
+        self.R = [None]*self.Na    # recompensas estimadas
+        self.k = [None]*self.Na    # numero de muestras por (s, s')
+        p = 1/self.Ns               # prob uniforme inicial
+        for ia in range(self.Na):
+            self.C[ia] = np.zeros([self.Ns, self.Ns]).tolist()
+            self.P[ia] = (np.zeros([self.Ns, self.Ns]) + p).tolist()
+            self.R[ia] = np.zeros([self.Ns, self.Ns]).tolist()
+            self.k[ia] = np.zeros([self.Ns, self.Ns]).tolist()
+
+        self.prevEst = None
+        self.currAcc = None
+        self.MDP = None
+
+    def setRecompensa(self, r, estadoNuevo):
+        """Feedback del entorno; actualiza R[a][s][s'] y P[a][s][s']."""
+        s = estadoNuevo.getIndex()
+        a = self.currAcc
+        prev = self.prevEst
+
+        # Recompensa media incremental (Q = Q + (1/k)*(r - Q))
+        Q = self.R[a][prev][s]
+        k = self.k[a][prev][s] + 1
+        self.R[a][prev][s] = Q + (1/k)*(r - Q)
+        self.k[a][prev][s] = k
+
+        # Probabilidad estimada por conteo
+        self.C[a][prev][s] += 1
+        Cs = sum(self.C[a][prev])
+        for isp in range(self.Ns):
+            self.P[a][prev][isp] = self.C[a][prev][isp] / Cs
+
+        # Recalcular politica
+        self.MDP = self._calculaPolitica(np.array(self.P), np.array(self.R))
+
+    def _calculaPolitica(self, P, R):
+        MDP = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.99)
+        MDP.run()
+        return MDP
+
+    def _hayExploracion(self):
+        return self.eps * (self.epsFactor**self.ite) > self.RG.uniform(0, 1)
+
+    def _exploracion(self):
+        return self.RG.randint(0, self.Na - 1)
+
+    def decide(self, estadoActual):
+        """Devuelve la accion a tomar (epsilon-greedy)."""
+        self.ite += 1
+        estado = estadoActual.getIndex()
+        if self._hayExploracion() or self.MDP is None:
+            accion = self._exploracion()
+        else:
+            accion = self.MDP.policy[estado]
+        self.currAcc = accion
+        self.prevEst = estado
+        return self.lAcciones[accion]
+
+    def getMDP(self): return self.MDP
+    def printR(self): self._printInfo(self.R)
+    def printP(self): self._printInfo(self.P)
+    def _printInfo(self, I):
+        for i in range(len(I)):
+            print('Action {}'.format(self.lAcciones[i].getNombre()))
+            for j in range(self.Ns):
+                print('Desde estado {}:'.format(self.lEstados[j].getNombre()), end='')
+                for e in I[i][j]:
+                    print(' {:6.4f}'.format(e).replace('.0000', '     '), end='')
+                print('')
+```
+
+==================================================================
+SECCION 4 - PROBLEMA RUTAS: DEFINICION DEL DOMINIO
+==================================================================
+
+EstadoVehiculo.py - Estado concreto (cuartos de gasolina):
+```python
+from RL_MDP.Estado import Estado
+
+class EstadoVehiculo(Estado):
+    def __init__(self, nombre, cuartosGas):
+        Estado.__init__(self, nombre)
+        self.cuartosGas = cuartosGas
+
+    def getCuartosGas(self):
+        return self.cuartosGas
+```
+
+Ruta.py - Acciones concretas (rutas con consumo y recompensa):
+```python
+from RL_MDP.Accion import Accion
+
+class Ruta(Accion):
+    """Accion abstracta para rutas. Hijas redefinen getRecompensa."""
+    def __init__(self, nombre, cuartosGas, penaNoGas):
+        Accion.__init__(self, nombre)
+        self.cGas = cuartosGas         # int constante o string a eval con RG
+        self.penaNoGas = penaNoGas     # penalizacion por quedarse sin gas
+
+    def getCuartosGas(self, RG):
+        if isinstance(self.cGas, int):
+            return self.cGas
+        if isinstance(self.cGas, str):
+            return eval(self.cGas)
+
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        gasTiene = estadoActual.getCuartosGas()
+        gasNecesita = self.getCuartosGas(RG)
+        cuartosTrasRuta = min([4, gasTiene - gasNecesita])
+
+        if cuartosTrasRuta < 0:                   # se queda sin gas
+            return [self._estadoCuartos(listaEstados, 0), self.penaNoGas]
+
+        estadoTras = self._estadoCuartos(listaEstados, cuartosTrasRuta)
+        recompensa = self.getRecompensa(RG, estadoActual, estadoTras)
+        return [estadoTras, recompensa]
+
+    def _estadoCuartos(self, listaEstados, cuartos):
+        for e in listaEstados:
+            if e.getCuartosGas() == cuartos:
+                return e
+
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        pass
+
+class RutaUniforme(Ruta):
+    """Recompensa ~ Uniform(a, b) (independiente del estado)."""
+    def __init__(self, nombre, cuartosGas, penaNoGas, a, b):
+        Ruta.__init__(self, nombre, cuartosGas, penaNoGas)
+        self.a = a; self.b = b
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        return RG.uniform(self.a, self.b)
+
+class RutaNormal(Ruta):
+    """Recompensa ~ Normal(m, d) (independiente del estado)."""
+    def __init__(self, nombre, cuartosGas, penaNoGas, m, d):
+        Ruta.__init__(self, nombre, cuartosGas, penaNoGas)
+        self.m = m; self.d = d
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        return RG.normalvariate(self.m, self.d)
+
+class RutaGas(Ruta):
+    """Ir a la gasolinera: cuartos=-4 (rellena), recompensa=0."""
+    def __init__(self, nombre):
+        Ruta.__init__(self, nombre, cuartosGas=-4, penaNoGas=None)
+    def getRecompensa(self, RG, estadoActual, estadoTrasAccion):
+        return 0
+```
+
+==================================================================
+SECCION 5 - SCRIPT PRINCIPAL DE RL (T7_S1_A_RL_MDP_Rutas)
+==================================================================
+
+```python
+from Ruta import RutaUniforme, RutaNormal, RutaGas
+from EstadoVehiculo import EstadoVehiculo
+from RL_MDP.Entorno import Entorno
+from RL_MDP.Agente import Agente
+import matplotlib.pyplot as plt
+import numpy as np
+
+# 1) Definir la lista de acciones (rutas)
+penaNoGas = -1
+Ru1 = RutaUniforme('U0_10', cuartosGas=1, penaNoGas=penaNoGas, a=0, b=10)
+Ru2 = RutaUniforme('U5_9',
+                    cuartosGas='max([1, int(RG.normalvariate(1, 1))])',
+                    penaNoGas=penaNoGas, a=5, b=9)
+Ru3 = RutaNormal('N5_2', cuartosGas=1, penaNoGas=penaNoGas, m=5, d=2)
+Ru4 = RutaNormal('N9_1', cuartosGas=2, penaNoGas=penaNoGas, m=9, d=1)
+Ru5 = RutaNormal('N6_2',
+                  cuartosGas='0 if RG.random() < 0.1 else 1',
+                  penaNoGas=penaNoGas, m=6, d=2)
+RuG = RutaGas('Gas')
+lRutas = [Ru1, Ru2, Ru3, Ru4, Ru5, RuG]
+
+# 2) Definir la lista de estados (un EstadoVehiculo por cada cuarto de gas)
+lEstadosVehiculo = [EstadoVehiculo('C{}'.format(c), c) for c in range(4+1)]
+
+# 3) Entorno y Agente
+Transporte = Entorno(listaAcciones=lRutas, listaEstados=lEstadosVehiculo,
+                      seed=1)
+Conductor = Agente(listaAcciones=Transporte.getListaAcciones(),
+                    listaEstados =Transporte.getListaEstados(),
+                    seed=1, eps=0.1, epsFactor=1)
+
+# 4) Bucle RL
+Iters = 10000
+Rs, As = [], []
+s = Transporte.getEstadoInicial()
+for i in range(Iters):
+    a = Conductor.decide(s)
+    [s, r] = Transporte.make(s, a)
+    Conductor.setRecompensa(r, s)
+    As.append(a); Rs.append(r)
+
+# 5) Resultados
+Conductor.printP()
+print('Recompensa media:', np.mean(Rs))
+
+MDP = Conductor.getMDP()
+lAcciones = Transporte.getListaAcciones()
+print('Politica:')
+for s in range(len(MDP.policy)):
+    print('  Estado {} -> accion {}'.format(
+        lEstadosVehiculo[s].getNombre(),
+        lAcciones[MDP.policy[s]].getNombre()))
+```
+
+==================================================================
+SECCION 6 - VISUALIZACIONES TIPICAS
+==================================================================
+
+RECOMPENSA MEDIA POR ITERACION:
+```python
+RMediaItera = []; suma = 0
+for i in range(len(Rs)):
+    suma += Rs[i]
+    RMediaItera.append(suma / (i+1))
+
+plt.figure()
+plt.plot(range(len(Rs)), RMediaItera)
+plt.grid(); plt.title('RL_MDP')
+plt.xlabel('Iteracion'); plt.ylabel('Recompensa media')
+```
+
+PROPORCION DE ACCIONES POR ITERACION:
+```python
+plt.figure()
+for a in range(Transporte.getNAcciones()):
+    suma = 0
+    aMedia = []
+    for i in range(len(As)):
+        if a == As[i].getIndex():
+            suma += 1
+        aMedia.append(suma / (i+1))
+    plt.plot(range(len(Rs)), aMedia, label=lAcciones[a].getNombre())
+plt.legend(); plt.grid()
+plt.xlabel('Iteracion'); plt.ylabel('Proporcion de la accion')
+plt.savefig('RL_MDP_ProporcionAccion.pdf')
+```
+
+==================================================================
+SECCION 7 - EXTENSIONES TIPICAS (T7_S1_A Ej.1, EjerFinal)
+==================================================================
+
+Patron tipico de ejercicio en este tema (y en EjerFinal):
+
+1. ANADIR INFO AL ESTADO: subclase de EstadoVehiculo que ademas de
+   cuartosGas almacene "pinchado" (bool) u otra dimension.
+   Habra que recombinar estados (cuartos x pinchazo -> 2*5 = 10 estados).
+
+```python
+class EstadoVehiculoPinchazo(Estado):
+    def __init__(self, nombre, cuartosGas, pinchado):
+        Estado.__init__(self, nombre)
+        self.cuartosGas = cuartosGas
+        self.pinchado = pinchado
+    def getCuartosGas(self): return self.cuartosGas
+    def estaPinchado(self):  return self.pinchado
+```
+
+2. ANADIR ACCIONES: subclase de Ruta para Taller, con cuartosGas=4
+   (deja sin gas) y recompensa=0 (o positiva si reparar es deseable).
+
+```python
+class RutaTaller(Ruta):
+    def __init__(self, nombre):
+        Ruta.__init__(self, nombre, cuartosGas=4, penaNoGas=None)
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        # Buscar el estado con cuartos=0 y pinchado=False
+        for e in listaEstados:
+            if e.getCuartosGas() == 0 and not e.estaPinchado():
+                return [e, 0]
+```
+
+3. MODIFICAR RECOMPENSAS: si esta pinchado, las recompensas de rutas
+   normales valen la mitad. Reescribir getRecompensa en cada hija para
+   leer estadoActual.estaPinchado() y reducir.
+
+4. PROBABILIDAD DE PINCHAZO: dentro de getEstadoNuevoRecompensa de las
+   rutas, decidir con RG.random() si tras la ruta queda pinchado.
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  RL_MDP, Agente, Entorno, Estado, Accion, ElementoEntorno,
+  EstadoVehiculo, Ruta, RutaUniforme, RutaNormal, RutaGas, RutaTaller,
+  cuartosGas, penaNoGas, getEstadoNuevoRecompensa, getRecompensa,
+  getCuartosGas, setRecompensa(r, estadoNuevo), decide(s),
+  getEstadoInicial, getListaAcciones, getListaEstados, getMDP,
+  eps, epsFactor, _hayExploracion, _exploracion, MDP.policy
+    -> TEMA 7 o EjerFinal con RL_MDP
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- listaAcciones y listaEstados deben llegar al Entorno SIN haber sido
+  indexadas; el constructor de Entorno llama a setIndex(i).
+- Cuando creas una clase hija de Ruta, OBLIGATORIO redefinir
+  getRecompensa(self, RG, estadoActual, estadoTrasAccion). Si no,
+  devuelve None y revienta el agente.
+- min([4, gasTiene - gasNecesita]): el 4 es el cap maximo (4 cuartos =
+  tanque lleno). Si tu problema tiene otro cap, cambialo.
+- La gasolinera tiene cuartosGas=-4 (es decir, recupera 4 cuartos: el
+  signo se interpreta como "consumo negativo").
+- MDPSolver.policy es un array de INDICES de accion (no objetos Accion).
+  Para imprimir nombre usar lAcciones[MDP.policy[s]].getNombre().
+- eps*(epsFactor**ite) tiene que decaer si epsFactor < 1 para que el
+  agente exploite mas con el tiempo. epsFactor=1 mantiene exploracion
+  constante (la tipica del curso).
+- El Estado del Vehiculo se identifica por su cuartosGas en
+  _estadoCuartos (busqueda lineal); si hay dos estados con los mismos
+  cuartos (p.ej. pinchado/no pinchado), hay que extender la busqueda.
+- accion.getEstadoNuevoRecompensa devuelve [estado, recompensa] como
+  LISTA, no tupla.
+
+==================================================================
+FIN T7 - REINFORCEMENT LEARNING SOBRE MDPs
+==================================================================

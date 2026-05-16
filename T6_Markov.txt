@@ -1,0 +1,318 @@
+==================================================================
+TEMA 6 - PROCESOS DE DECISION DE MARKOV (MDP)
+==================================================================
+Sesion 1: Planteamiento de un MDP y resolucion con mdptoolbox
+
+==================================================================
+CONCEPTO Y CONVENCION
+==================================================================
+
+UN MDP DEL CURSO SE DEFINE CON:
+  - N estados (numerados 0..N-1, con SNombres[i] para imprimir).
+  - M acciones (numeradas 0..M-1, con ANombres[i] para imprimir).
+  - P: matriz de probabilidades de transicion. Shape (M, N, N).
+       P[a, f, c] = prob de pasar al estado c estando en f y haciendo a.
+       Cada fila P[a, f, :] DEBE sumar 1.
+  - R: matriz de recompensas. Shape (M, N, N).
+       R[a, f, c] = recompensa al pasar de f a c haciendo accion a.
+       Las posiciones imposibles (donde P[a,f,c]==0) llevan un valor
+       "imposible" (variable i = 0 por convencion; no influye).
+
+LIBRERIA: mdptoolbox (pymdptoolbox)
+  https://pymdptoolbox.readthedocs.io/
+
+ALGORITMOS DE RESOLUCION (mdptoolbox.mdp):
+  - PolicyIteration(P, R, discount)
+  - PolicyIterationModified(P, R, discount)
+  - ValueIteration(P, R, discount)
+  - ValueIterationGS(P, R, discount)
+  - QLearning(P, R, discount)
+  Todos: .run() y luego .policy (array de acciones) y .V (valores esperados).
+
+==================================================================
+SECCION 1 - PLANTILLA BASE (T6_S1_PreNoPresencial)
+==================================================================
+
+```python
+import numpy as np
+import mdptoolbox
+
+# Convencion para celdas "imposibles" en R
+i = 0
+
+# Estados y acciones (los nombres son solo para imprimir)
+SNombres = ['Hay', 'Aci', 'Fa']                # 3 estados: H, A, F
+ANombres = ['A', 'P']                          # 2 acciones: Apostar, Pasar
+
+# Probabilidades de transicion por accion
+# P de la accion A (apostar)
+# Estado destino:   H    A    F
+PA = [             [0,   0.5, 0.5],   # origen H
+                   [1,   0,   0  ],   # origen A
+                   [1,   0,   0  ]]   # origen F
+
+# P de la accion P (pasar)
+# Estado destino:   H    A    F
+PP = [             [1,   0,   0],     # origen H
+                   [1,   0,   0],     # origen A
+                   [1,   0,   0]]     # origen F
+
+P = np.array([PA, PP])                # shape (2, 3, 3)
+
+# Recompensas por accion
+# R de la accion A
+# Estado destino:   H    A    F
+RA = [             [i,  10,  -2],     # origen H
+                   [0,   i,   i],     # origen A
+                   [0,   i,   i]]     # origen F
+
+# R de la accion P
+RP = [             [0,   i,   i],     # origen H
+                   [0,   i,   i],     # origen A
+                   [0,   i,   i]]     # origen F
+
+R = np.array([RA, RP])                # shape (2, 3, 3)
+
+# Resolver
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.9)
+MDPSolver.run()
+
+# Politica optima
+print('Politica de acciones:')
+for s in range(len(MDPSolver.policy)):
+    print('  Si estas en estado {} haz {}'.format(
+        SNombres[s], ANombres[MDPSolver.policy[s]]))
+
+# Valor esperado por estado
+print('\nValor esperado por estado:')
+for s in range(len(MDPSolver.V)):
+    print('  {} valor esperado: {:.4f}'.format(SNombres[s], MDPSolver.V[s]))
+print('Valor esperado medio: {:.4f}'.format(np.mean(MDPSolver.V)))
+```
+
+==================================================================
+SECCION 2 - EJEMPLO COMPLETO: NAVE vs ET (T6_S1_A_MDPUse)
+==================================================================
+
+ENUNCIADO:
+- Nave en (I)zquierda o (D)erecha.
+- ET en (I)zquierda o (D)erecha.
+- Acciones: I, D, S (disparar).
+- Si la nave dispara y el ET esta en el mismo sitio: recompensa +1 y
+  el ET cambia de posicion con prob 0.75.
+- Si dispara y el ET esta en otro sitio: recompensa -1, nada cambia.
+- Si se mueve, el ET se mueve aleatoriamente (50/50).
+
+ESTADOS Y ACCIONES:
+```python
+SNombres = ['II', 'ID', 'DI', 'DD']     # NaveET
+ANombres = ['I', 'D', 'S']
+```
+
+PROBABILIDADES (3 matrices 4x4):
+```python
+# Accion I (mover Izquierda): nave va a I, ET aleatorio
+PI = [[0.5, 0.5, 0,   0  ],
+      [0.5, 0.5, 0,   0  ],
+      [0.5, 0.5, 0,   0  ],
+      [0.5, 0.5, 0,   0  ]]
+
+# Accion D (mover Derecha): nave va a D, ET aleatorio
+PD = [[0,   0,   0.5, 0.5],
+      [0,   0,   0.5, 0.5],
+      [0,   0,   0.5, 0.5],
+      [0,   0,   0.5, 0.5]]
+
+# Accion S (disparar): si misma posicion, ET cambia con prob 0.75
+PS = [[0.25, 0.75, 0,    0   ],   # II origen: dispara, acierta
+      [0,    1,    0,    0   ],   # ID: dispara, no acierta
+      [0,    0,    1,    0   ],   # DI: dispara, no acierta
+      [0,    0,    0.75, 0.25]]   # DD: dispara, acierta
+
+P = np.array([PI, PD, PS])
+```
+
+RECOMPENSAS:
+```python
+i = 0
+RI = [[0, 0, i, i], [0, 0, i, i], [0, 0, i, i], [0, 0, i, i]]
+RD = [[i, i, 0, 0], [i, i, 0, 0], [i, i, 0, 0], [i, i, 0, 0]]
+RS = [[+1, +1, i,  i],     # II: acierto -> +1
+      [ i, -1, i,  i],     # ID: fallo   -> -1
+      [ i,  i, -1, i],     # DI: fallo   -> -1
+      [ i,  i, +1, +1]]    # DD: acierto -> +1
+R = np.array([RI, RD, RS])
+```
+
+VARIANTES DE SOLVER:
+```python
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.9)
+MDPSolver.run()
+# .policy y .V
+
+# Tambien:
+# mdptoolbox.mdp.QLearning(P, R, discount=0.9)
+# mdptoolbox.mdp.ValueIteration(P, R, discount=0.9)
+# mdptoolbox.mdp.ValueIterationGS(P, R, discount=0.9)
+```
+
+ANADIR COSTE POR MOVIMIENTO (T6_S1_A Ej.2):
+Si se quiere penalizar moverse, se PONE -1 en R donde haya cambio real
+de la nave. Notar que solo afecta a las situaciones donde realmente
+hay cambio (origen y destino con nave en lados distintos).
+```python
+RI = [[ 0,  0, i, i],
+      [ 0,  0, i, i],
+      [-1, -1, i, i],     # Origen DI, destino II/ID: la nave se ha movido
+      [-1, -1, i, i]]     # Origen DD, destino II/ID: la nave se ha movido
+
+RD = [[ i, i, -1, -1],
+      [ i, i, -1, -1],
+      [ i, i,  0,  0],
+      [ i, i,  0,  0]]
+```
+
+==================================================================
+SECCION 3 - EJEMPLO: TIRO AL OBJETIVO (T6_S1_Actividad1)
+==================================================================
+
+ENUNCIADO:
+- Cada instante aparece objetivo (G)rande o (P)equeño (50/50).
+- Acciones: (Es)perar o (Di)sparar.
+- Esperar penaliza -1.
+- Grande: acierta 0.75 -> +5, falla 0.25 -> -10.
+- Pequeño: acierta 0.25 -> +10, falla 0.75 -> -5.
+- Tras (A)cierto o (F)allo vuelve a aparecer G o P (50/50).
+
+DEFINICION:
+```python
+SNombres = ['G', 'P', 'F', 'A']
+ANombres = ['Es', 'Di']
+i = 0
+
+# P de la accion Es (esperar)
+PEs = [[0.5, 0.5, i, i],
+       [0.5, 0.5, i, i],
+       [0.5, 0.5, i, i],
+       [0.5, 0.5, i, i]]
+
+# P de la accion Di (disparar)
+PDi = [[i,   i,   0.25, 0.75],   # G: 25% fallo, 75% acierto
+       [i,   i,   0.75, 0.25],   # P: 75% fallo, 25% acierto
+       [0.5, 0.5, i,    i   ],   # F: vuelve a G/P aleatorio
+       [0.5, 0.5, i,    i   ]]   # A: vuelve a G/P aleatorio
+P = np.array([PEs, PDi])
+
+# R de la accion Es: penaliza -1 si estaba en G o P (no en F/A)
+REs = [[-1, -1, i, i],
+       [-1, -1, i, i],
+       [ 0,  0, i, i],
+       [ 0,  0, i, i]]
+
+# R de la accion Di
+RDi = [[i, i, -10, +5],
+       [i, i,  -5, +10],
+       [0, 0, i,   i],
+       [0, 0, i,   i]]
+R = np.array([REs, RDi])
+
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.99)
+MDPSolver.run()
+```
+
+==================================================================
+SECCION 4 - EJEMPLO: RACHA (T6_S1_ActividadRacha)
+==================================================================
+
+VARIACION del anterior: tras un Acierto se entra en "racha" -> el mismo
+objetivo vuelve a aparecer en el siguiente instante. Esto requiere
+SEPARAR el estado de acierto en AG y AP.
+
+```python
+SNombres = ['G', 'P', 'F', 'AP', 'AG']
+ANombres = ['Es', 'Di']
+i = 0
+
+# P de la accion Es
+PEs = [[0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i],
+       [0.5, 0.5, i, i, i]]
+
+# P de la accion Di
+PDi = [[i,   i,   0.25, i,    0.75],   # G: fallo 0.25, acierto 0.75 -> AG
+       [i,   i,   0.75, 0.25, i   ],   # P: fallo 0.75, acierto 0.25 -> AP
+       [0.5, 0.5, i,    i,    i   ],   # F: vuelve a G/P
+       [i,   1,   i,    i,    i   ],   # AP: racha -> aparece P seguro
+       [1,   i,   i,    i,    i   ]]   # AG: racha -> aparece G seguro
+P = np.array([PEs, PDi])
+
+REs = [[-1, -1, i, i, i],
+       [-1, -1, i, i, i],
+       [ 0,  0, i, i, i],
+       [ 0,  0, i, i, i],
+       [ 0,  0, i, i, i]]
+
+RDi = [[i, i, -10, i,   +5],
+       [i, i,  -5, +10, i],
+       [0, 0, i,   i,   i],
+       [i, 0, i,   i,   i],
+       [0, i, i,   i,   i]]
+R = np.array([REs, RDi])
+
+MDPSolver = mdptoolbox.mdp.PolicyIteration(P, R, discount=0.99)
+MDPSolver.run()
+```
+
+==================================================================
+PATRON DE IMPRESION COMUN
+==================================================================
+
+```python
+print('Politica de acciones:')
+for s in range(len(MDPSolver.policy)):
+    print('  Estado {} -> accion {}'.format(
+        SNombres[s], ANombres[MDPSolver.policy[s]]))
+
+print('\nValor esperado por estado:')
+for s in range(len(MDPSolver.V)):
+    print('  {}: {:.4f}'.format(SNombres[s], MDPSolver.V[s]))
+print('Valor medio: {:.4f}'.format(np.mean(MDPSolver.V)))
+```
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  mdptoolbox, PolicyIteration, PolicyIterationModified, ValueIteration,
+  ValueIterationGS, QLearning, MDPSolver, .policy, .V, SNombres,
+  ANombres, P (3D), R (3D), discount, PA/PP/PI/PD/PS/PEs/PDi (matrices
+  de transicion), i = 0 (variable imposibles)
+    -> TEMA 6 (MDP con mdptoolbox)
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- mdptoolbox NO acepta listas: hay que pasar numpy arrays.
+  P = np.array([PA, PP, ...]) (idem R).
+- P[a, f, :] DEBE sumar 1. Si no, mdptoolbox lanza error.
+- Las "posiciones imposibles" (P=0) se pueden marcar con cualquier valor
+  en R, pero por claridad se usa i = 0.
+- discount NO puede ser 1.0; usar 0.9 o 0.99.
+- PolicyIteration y ValueIteration son DETERMINISTAS dado P, R y
+  discount. QLearning NO lo es (depende de muestreo).
+- Si la politica resultante es contraintuitiva, verificar:
+  (1) Que las filas de P suman 1.
+  (2) Que las recompensas son del signo correcto.
+  (3) Que los indices f,c de R coinciden con los de P.
+- Para imprimir politica humanamente legible: SIEMPRE usar
+  SNombres y ANombres como diccionario de mapeo.
+- mdptoolbox.mdp.MDP es la clase abstracta; instancias concretas son
+  PolicyIteration, ValueIteration, QLearning, etc.
+
+==================================================================
+FIN T6 - PROCESOS DE DECISION DE MARKOV
+==================================================================

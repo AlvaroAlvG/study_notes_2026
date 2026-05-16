@@ -1,0 +1,393 @@
+==================================================================
+EJERFINAL - PATRONES TIPICOS DEL EXAMEN PRACTICO
+==================================================================
+La carpeta EjerFinal/ contiene un MOCK del examen: 3 ejercicios (E1,
+E2, E3) que combinan temas distintos. Cada uno tiene un enunciado y
+un esqueleto, y el alumno debe rellenarlo.
+
+ARCHIVOS DEL DOMINIO (auxiliares ya implementados):
+  - simpleGen.py             (generador de clusters sinteticos)
+  - PaquetesInversion.py     (datasets de inversion para clasificacion)
+  - Ruta.py                  (acciones del problema RL: RutaUniforme,
+                               RutaNormal, RutaGas, RutaTaller)
+  - EstadoVehiculo.py        (estado del problema RL con cuartosGas +
+                               pinchado)
+  - RL_MDP/                  (clases base reusadas del Tema 7:
+                               Agente, Entorno, Estado, Accion,
+                               ElementoEntorno)
+
+==================================================================
+PATRON: ESTRUCTURA TIPICA DE UN ENUNCIADO DE EXAMEN
+==================================================================
+
+Cada ejercicio sigue la plantilla:
+1. Bloque "Datos": imports + carga de variables (X, Y, etc.).
+2. Bloque "Enunciado": docstring con la descripcion del problema.
+3. Bloque "EJER N" VACIO: aqui escribe el alumno.
+
+==================================================================
+EJERCICIO 1 - CLUSTERING + COMPARACION (similar a T4)
+==================================================================
+
+ENUNCIADO TIPICO:
+```
+Se quieren crear clusters del conjunto X, calcular el cluster del
+ejemplo `zero` e imprimir el indice (numero) del mismo.
+Utilizar dos algoritmos diferentes e indicar cual es mejor.
+```
+
+DATOS PROPORCIONADOS:
+```python
+from simpleGen import simpleGen
+import random
+import warnings
+warnings.simplefilter("ignore")
+
+nejemplos = 50
+atrNoRel  = 2
+atrRel    = 2
+nAtr      = atrRel + atrNoRel
+
+RG = random.Random(); RG.seed(1)
+sd = 1
+simple = simpleGen(sd=sd, atrRel=atrRel, atrNoRel=atrNoRel)
+X = simple(RG, nejemplos)
+
+zero = [0, 0, 0, 0]
+```
+
+PATRON DE SOLUCION (basado en T4):
+```python
+from sklearn.cluster import KMeans, AgglomerativeClustering
+from sklearn.metrics import silhouette_score
+import numpy as np
+
+# 1) KMeans (inductivo: tiene .predict)
+CSKMeans = KMeans(n_clusters=2, random_state=1)
+CSKMeans.fit(X)
+clustersKM = CSKMeans.predict(X)
+sil_KM = silhouette_score(X, clustersKM)
+cluZero_KM = CSKMeans.predict([zero])[0]
+print('KMeans  -> cluster de zero: {}  silhouette={:.4f}'.format(
+    cluZero_KM, sil_KM))
+
+# 2) AgglomerativeClustering (transductivo: solo fit_predict)
+# Para predecir un ejemplo nuevo, lo concatenamos a X y leemos su label
+X_ext = np.vstack([X, [zero]])
+CSAC = AgglomerativeClustering(n_clusters=2)
+clusters_ext = CSAC.fit_predict(X_ext)
+clustersAC = clusters_ext[:-1]
+cluZero_AC = clusters_ext[-1]
+sil_AC = silhouette_score(X, clustersAC)
+print('AggClu  -> cluster de zero: {}  silhouette={:.4f}'.format(
+    cluZero_AC, sil_AC))
+
+print('Mejor:', 'KMeans' if sil_KM > sil_AC else 'AgglomerativeClustering')
+```
+
+POSIBLES VARIANTES:
+  - DBSCAN(eps=0.5) en lugar de uno de los dos.
+  - MeanShift(bandwidth=...) si no se fija n_clusters.
+  - Comparar con davies_bouldin_score o calinski_harabasz_score.
+
+==================================================================
+EJERCICIO 2 - CLASIFICACION + SELECCION (mezcla T1 y T2)
+==================================================================
+
+ENUNCIADO TIPICO:
+```
+Se tiene informacion de un paquete de inversiones (X, Y) donde cada
+inversion es buena (Y=1) o mala (Y=0). 4 atributos:
+nivel de riesgo, liquidez, valor liquidativo, volatilidad historica.
+Buenas dan +5, malas dan -3.
+Hay 5 paquetes de futuro X1..X5 sin categorizar.
+Hay que comparar 2 metodos de clasificacion para elegir el mejor,
+y con el mejor metodo decidir cual de los 5 paquetes es mas rentable.
+Imprimir el nombre del paquete y el beneficio estimado.
+```
+
+DATOS PROPORCIONADOS:
+```python
+from PaquetesInversion import PaqueteInversionPasado, PaquetesInversionFuturos
+[X, Y] = PaqueteInversionPasado()
+[X1, X2, X3, X4, X5] = PaquetesInversionFuturos()
+```
+
+PATRON DE SOLUCION:
+```python
+from sklearn.svm import SVC
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import cross_val_score
+from sklearn.metrics import make_scorer, accuracy_score
+import numpy as np
+
+# 1) Comparar dos clasificadores por CV
+candidatos = {
+    'SVC_lineal': SVC(kernel='linear', C=1),
+    'RF':         RandomForestClassifier(random_state=1),
+}
+mejorNombre, mejorScore, mejorModelo = None, -1, None
+for nombre, modelo in candidatos.items():
+    score = cross_val_score(modelo, X, Y,
+                             scoring=make_scorer(accuracy_score),
+                             cv=5).mean()
+    print('{:12} cv_acc={:.4f}'.format(nombre, score))
+    if score > mejorScore:
+        mejorScore = score; mejorNombre = nombre; mejorModelo = modelo
+print('Mejor metodo:', mejorNombre)
+
+# 2) Entrenar el mejor con todos los datos
+mejorModelo.fit(X, Y)
+
+# 3) Para cada paquete futuro, contar buenas/malas y calcular beneficio
+paquetes = {'X1': X1, 'X2': X2, 'X3': X3, 'X4': X4, 'X5': X5}
+beneficios = {}
+for nombre, paq in paquetes.items():
+    P = mejorModelo.predict(paq)
+    nBuenas = int(np.sum(P == 1))
+    nMalas  = int(np.sum(P == 0))
+    beneficio = nBuenas * 5 + nMalas * (-3)
+    beneficios[nombre] = beneficio
+    print('{}: buenas={}, malas={}, beneficio={}'.format(
+        nombre, nBuenas, nMalas, beneficio))
+
+mejorPaq = max(beneficios, key=beneficios.get)
+print('Mejor paquete:', mejorPaq, 'beneficio estimado:', beneficios[mejorPaq])
+```
+
+POSIBLES VARIANTES:
+  - Aplicar Cuantificacion (T2) en vez de Classify-and-Count puro.
+  - Si la distribucion de los paquetes futuros podria diferir de X,
+    usar AC/PAC/DFX para estimar prevalencia.
+  - GridSearchCV para tunear hiperparametros.
+
+==================================================================
+EJERCICIO 3 - RL/MDP CON EXTENSIONES (Tema 7 ampliado)
+==================================================================
+
+ENUNCIADO TIPICO (extracto):
+```
+El conductor tiene tres estados de animo: -1, 0, +1.
+- Si animo = -1: la recompensa se divide entre 2.
+- Si animo = +1: la recompensa se multiplica por 2.
+- Si animo =  0: no se modifica.
+Las acciones tienen un parametro modificaAnimo (-1, 0, +1).
+Se calcula el nuevo animo asi:
+    animoTrasRuta = int(np.sign(animo + modificaAnimo))
+Modifica las rutas: modificaAnimo = -1 excepto Gas y Taller (+1).
+Ejecuta el RL e imprime la ruta mas usada a las 5000 iteraciones.
+```
+
+PATRON DE SOLUCION:
+
+(1) Extender EstadoVehiculo con la nueva dimension `animo`:
+```python
+from RL_MDP.Estado import Estado
+
+class EstadoVehiculo(Estado):
+    def __init__(self, nombre, cuartosGas, pinchado=False, animo=0):
+        Estado.__init__(self, nombre)
+        self.cuartosGas = cuartosGas
+        self.pinchado = pinchado
+        self.animo = animo
+    def getCuartosGas(self): return self.cuartosGas
+    def getPinchado(self):   return self.pinchado
+    def getAnimo(self):      return self.animo
+```
+
+(2) Generar la lista de estados (producto cartesiano cuartos x pinchado x animo):
+```python
+lEstadosVehiculo = []
+for c in range(4 + 1):
+    for p in [False, True]:
+        for a in [-1, 0, +1]:
+            ev = EstadoVehiculo(
+                'C{}P{}Animo{}'.format(c, 0 if not p else 1, a),
+                cuartosGas=c, pinchado=p, animo=a)
+            lEstadosVehiculo.append(ev)
+# 5 cuartos * 2 pinchado * 3 animos = 30 estados
+```
+
+(3) Extender Ruta con `modificaAnimo` y aplicar la modulacion:
+```python
+class Ruta(Accion):
+    def __init__(self, nombre, cuartosGas, penaNoGas,
+                  probPinchar=0, esTaller=False, modificaAnimo=0):
+        Accion.__init__(self, nombre)
+        self.cGas = cuartosGas
+        self.penaNoGas = penaNoGas
+        self.probPinchar = probPinchar
+        self.Taller = esTaller
+        self.modificaAnimo = modificaAnimo
+
+    def getEstadoNuevoRecompensa(self, estadoActual, listaEstados, RG):
+        gasTiene = estadoActual.getCuartosGas()
+        pinchado = estadoActual.getPinchado()
+        animo    = estadoActual.getAnimo()
+        gasNecesita = self.getCuartosGas(RG)
+        cuartosTrasRuta = min([4, gasTiene - gasNecesita])
+
+        # Nuevo animo
+        animoTrasRuta = int(np.sign(animo + self.modificaAnimo))
+
+        if cuartosTrasRuta < 0:
+            return [self._estadoCuartosPinchadoAnimo(
+                        listaEstados, 0, pinchado, animoTrasRuta),
+                    self.penaNoGas]
+
+        if self.esTaller():
+            estadoTras = self._estadoCuartosPinchadoAnimo(
+                listaEstados, 0, False, animoTrasRuta)
+        else:
+            if self.probPinchar >= RG.random():
+                pinchado = True
+            estadoTras = self._estadoCuartosPinchadoAnimo(
+                listaEstados, cuartosTrasRuta, pinchado, animoTrasRuta)
+
+        recompensa = self.getRecompensa(RG, estadoActual, estadoTras)
+
+        # Modulacion por animo (segun el animo DEL ESTADO ACTUAL)
+        if animo == -1:
+            recompensa = recompensa / 2
+        elif animo == +1:
+            recompensa = recompensa * 2
+
+        # Si esta pinchado, la mitad
+        if pinchado:
+            recompensa = recompensa / 2
+
+        return [estadoTras, recompensa]
+
+    def _estadoCuartosPinchadoAnimo(self, listaEstados, cuartos,
+                                      pinchado, animo):
+        for e in listaEstados:
+            if (e.getCuartosGas() == cuartos and
+                e.getPinchado() == pinchado and
+                e.getAnimo() == animo):
+                return e
+        raise Exception('Estado no encontrado: c={} p={} a={}'.format(
+            cuartos, pinchado, animo))
+```
+
+(4) Crear las rutas con modificaAnimo:
+```python
+Ru1 = RutaUniforme('U0_10', cuartosGas=1, penaNoGas=-1,
+                    probPinchar=0.0, modificaAnimo=-1, a=0, b=10)
+# ... resto rutas con modificaAnimo=-1 ...
+RuG = RutaGas('Gas',       modificaAnimo=+1)
+RuT = RutaTaller('Taller', modificaAnimo=+1)
+lRutas = [Ru1, Ru2, Ru3, Ru4, Ru5, RuG, RuT]
+```
+
+(5) Bucle RL estandar y conteo de la accion mas usada:
+```python
+Transporte = Entorno(listaAcciones=lRutas,
+                      listaEstados=lEstadosVehiculo, seed=1)
+Conductor  = Agente(listaAcciones=Transporte.getListaAcciones(),
+                     listaEstados =Transporte.getListaEstados(),
+                     seed=1, eps=0.1, epsFactor=1)
+
+Iters = 5000
+Rs, As = [], []
+s = Transporte.getEstadoInicial()
+for i in range(Iters):
+    a = Conductor.decide(s)
+    [s, r] = Transporte.make(s, a)
+    Conductor.setRecompensa(r, s)
+    As.append(a); Rs.append(r)
+
+# Accion mas usada al final
+indicesA = [a.getIndex() for a in As]
+unique, counts = np.unique(indicesA, return_counts=True)
+indMax = np.argmax(counts)
+lAcciones = Transporte.getListaAcciones()
+print('Accion mas usada:', lAcciones[unique[indMax]].getNombre(),
+      'usos:', counts[indMax])
+```
+
+EXTENSIONES TIPICAS:
+  - Cansancio (escalado de recompensa 3/(3+cansancio)).
+  - Otra accion Descanso que pone cansancio=0.
+  - probPinchar variable por ruta.
+
+==================================================================
+SECCION: PAQUETES DE INVERSION (E2 - auxiliar)
+==================================================================
+
+PaquetesInversion.py expone:
+```python
+def PaqueteInversionPasado():
+    """Devuelve [X, Y] donde Y=1 si sum(x)>=0, Y=0 si sum(x)<0."""
+
+def PaquetesInversionFuturos():
+    """Devuelve [X1, X2, X3, X4, X5], 5 paquetes sin categorizar.
+       Cada Xi tiene 100 ejemplos de 4 atributos generados con
+       diferente media."""
+```
+
+Esto significa que la separabilidad de los paquetes futuros depende
+de cuanto se desvie su media respecto a 0. Esto hace que el problema
+sea adecuado para metodos lineales y/o RandomForest.
+
+==================================================================
+PATRONES DE PROCESO PARA EL EXAMEN
+==================================================================
+
+PROCESO RECOMENDADO al recibir un .py de examen:
+1. Leer el docstring del enunciado completo.
+2. Identificar el TEMA (palabras clave de cada T*.txt).
+3. Ver que variables ya estan creadas (X, Y, RG, etc.).
+4. Identificar los huecos: TODO, pass, "..." o bloques vacios.
+5. Pegar el .py al agente con instruccion:
+   "Identifica el tema y rellena este codigo, basandote en mi
+    material cargado. No inventes funciones."
+6. Validar la salida pegandola en Spyder y ejecutando.
+7. Comparar con la SALIDA esperada si esta en el enunciado.
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo del examen contiene:
+  simpleGen, atrRel, atrNoRel, zero, clustering, KMeans,
+  AgglomerativeClustering
+    -> EjerFinal E1 (Tema 4)
+
+Si contiene:
+  PaqueteInversionPasado, PaquetesInversionFuturos, X1..X5,
+  inversion, buena/mala, beneficio, paquete
+    -> EjerFinal E2 (Tema 1 + posible Tema 2)
+
+Si contiene:
+  RutaUniforme, RutaNormal, RutaGas, RutaTaller, EstadoVehiculo,
+  RL_MDP, Agente, Entorno, modificaAnimo, animo, pinchado,
+  cansancio, descanso
+    -> EjerFinal E3 (Tema 7 ampliado)
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- En EjerFinal, EstadoVehiculo TIENE el atributo pinchado por defecto
+  (default True!). Esto es distinto del T7 plano. Al crear estados
+  hay que pasar pinchado=False explicitamente cuando se quiera.
+- En EjerFinal/Ruta.py, RutaUniforme/RutaNormal piden probPinchar
+  como argumento POSICIONAL en el constructor. No olvidarlo o usar
+  probPinchar=0.0.
+- AgglomerativeClustering no tiene .predict(); para clasificar un
+  ejemplo nuevo, anadirlo a X y reaplicar fit_predict, o usar otro
+  algoritmo (KMeans) inductivo.
+- Si la lista de estados incluye combinaciones que no se usan (p.ej.
+  cuartos negativos), el agente puede converger a politicas extranas.
+- Para el conteo de accion mas usada, As contiene OBJETOS Accion. Usar
+  As[i].getIndex() para extraer el indice.
+- El RG del Entorno y el del Agente son INDEPENDIENTES y tienen
+  semillas separadas (seedEntorno, seedAgente). No mezclar.
+- En E2, la recompensa positiva (+5) corresponde a Y=1 (buena), la
+  negativa (-3) a Y=0 (mala). Beneficio = +5*nBuenas + (-3)*nMalas.
+- warnings.simplefilter("ignore") esta en E1 al principio; conservarlo
+  para que LP/LS u otros no contaminen la salida.
+
+==================================================================
+FIN EJERFINAL - PATRONES TIPICOS
+==================================================================

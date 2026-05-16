@@ -1,0 +1,421 @@
+==================================================================
+TEMA 5 - DETECCION DE ANOMALIAS
+==================================================================
+Sesion 1: Outliers (globales y por clase) + Novelty + Autoencoders
+
+==================================================================
+DEFINICIONES CLAVE
+==================================================================
+
+OUTLIER: ejemplo del CONJUNTO DE ENTRENAMIENTO que se quiere identificar
+y eliminar (limpiar) antes de aprender el modelo final.
+
+NOVELTY: ejemplo NUEVO (test, produccion) que se aparta de la
+distribucion del entrenamiento. El modelo se entrena solo con normales
+y luego decide si los nuevos son normales o novedosos.
+
+CONVENCION DE SALIDAS EN sklearn:
+  -1 = anomalia (outlier o novelty)
+  +1 = inlier / normal
+
+==================================================================
+SECCION 1 - DETECCION DE OUTLIERS GLOBAL (T5_S1_A)
+==================================================================
+
+ALGORITMOS DISPONIBLES (intercambiables):
+  - sklearn.ensemble.IsolationForest(random_state=1)
+  - sklearn.neighbors.LocalOutlierFactor()
+  - sklearn.covariance.EllipticEnvelope(random_state=1)
+
+USO: fit_predict(X) devuelve un array con -1 (outlier) y +1 (inlier).
+
+IMPORTS:
+```python
+import numpy as np
+import random
+from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor
+from sklearn.covariance import EllipticEnvelope
+from sklearn.svm import SVC
+from sklearn.metrics import accuracy_score
+```
+
+PATRON BASE - Limpiar outliers antes de entrenar:
+```python
+RG = random.Random(); RG.seed(1)
+OutDet = IsolationForest(random_state=1)
+Class = SVC(kernel='linear', C=1)
+
+# 1) Aprender sin outliers (referencia)
+Class.fit(XTr, YTr)
+print('SIN outliers acc:', accuracy_score(YTe, Class.predict(XTe)))
+
+# 2) Inyectar outliers contaminados al entrenamiento
+XTrOut = np.concatenate([XTr, XOut])
+YTrOut = np.concatenate([YTr, YOut])
+Class.fit(XTrOut, YTrOut)
+print('CON outliers acc:', accuracy_score(YTe, Class.predict(XTe)))
+
+# 3) Detectar outliers y eliminarlos
+outValueTr = OutDet.fit_predict(XTrOut)
+indIn  = np.where(outValueTr == +1)[0]   # inliers
+indOut = np.where(outValueTr == -1)[0]   # outliers detectados
+XTrIn = XTrOut[indIn]
+YTrIn = YTrOut[indIn]
+
+# 4) Reaprender con los inliers
+Class.fit(XTrIn, YTrIn)
+print('Solo inliers acc:', accuracy_score(YTe, Class.predict(XTe)))
+```
+
+GENERADORES TIPICOS DEL CURSO:
+```python
+def genCuadros(RG, nIrre=0, nEjeClass=10):
+    """Dos cuadros 1x1 en [0,1] y [1,2]. nIrre atributos irrelevantes."""
+    X, Y = [], []
+    for cla in [0, 1]:
+        for n in range(nEjeClass):
+            x1 = RG.random() + cla
+            x2 = RG.random() + cla
+            row = [x1, x2] + [RG.random() for _ in range(nIrre)]
+            X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+
+def generaOutFuera02(nOut, nIrre=0):
+    """Outliers FUERA del rango [0,2] (los mas faciles de detectar)."""
+    X, Y = [], []
+    for i in range(nOut):
+        cla = RG.randint(0, 1)
+        x0 = RG.random() + RG.choice([-1, 2])
+        x1 = RG.random() + RG.choice([-1, 2])
+        row = [x0, x1] + [RG.random() for _ in range(nIrre)]
+        X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+
+def generaOutEn02(nOut, nIrre=0):
+    """Outliers DENTRO de [0,2] pero entre cuadros (mas dificiles)."""
+    X, Y = [], []
+    for i in range(nOut):
+        cla = RG.randint(0, 1)
+        x0 = RG.random(); x1 = RG.random()
+        if RG.random() > 0.5:
+            x0 += 1
+        else:
+            x1 += 1
+        row = [x0, x1] + [RG.random() for _ in range(nIrre)]
+        X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+```
+
+==================================================================
+SECCION 2 - DETECCION DE OUTLIERS POR CLASE (T5_S1_B)
+==================================================================
+
+CONCEPTO:
+Cuando el outlier esta dentro del dominio de OTRA clase (no es global),
+es mejor detectar outliers SEPARADAMENTE para cada clase.
+
+PATRON:
+```python
+XTrClaIn = []
+YTrClaIn = []
+classes = np.unique(YTrOut)
+for cla in classes:
+    indCla = np.where(YTrOut == cla)[0]
+    XCla = XTrOut[indCla]
+    YCla = YTrOut[indCla]
+
+    outValueTr = OutDet.fit_predict(XCla)
+    indIn = np.where(outValueTr == +1)[0]
+    XTrClaIn.append(XCla[indIn])
+    YTrClaIn.append(YCla[indIn])
+    print('Inliers en clase {}: {}/{}'.format(
+        cla, len(indIn), len(XCla)))
+
+XTrClaIn = np.concatenate(XTrClaIn)
+YTrClaIn = np.concatenate(YTrClaIn)
+
+Class.fit(XTrClaIn, YTrClaIn)
+print('Clase a clase acc:',
+      accuracy_score(YTe, Class.predict(XTe)))
+```
+
+GENERADOR DE OUTLIERS EN EL DOMINIO DE OTRA CLASE:
+```python
+def generaOutEnClase(nOut, nIrre=0):
+    """Outlier asignado a clase 0 pero en el cuadro de la clase 1, o viceversa."""
+    X, Y = [], []
+    for i in range(nOut):
+        x0 = RG.random(); x1 = RG.random()
+        if RG.random() > 0.5:
+            cla = 1                          # cuadro 0, etiqueta 1
+        else:
+            x0 += 1; x1 += 1; cla = 0        # cuadro 1, etiqueta 0
+        row = [x0, x1] + [RG.random() for _ in range(nIrre)]
+        X.append(row); Y.append(cla)
+    return [np.array(X), np.array(Y)]
+```
+
+==================================================================
+SECCION 3 - NOVELTY DETECTION (T5_S1_C)
+==================================================================
+
+CONCEPTO:
+Entrenar SOLO con normales. Luego predecir si los nuevos ejemplos son
+similares (normal) o no (novedad).
+
+ALGORITMOS:
+  - sklearn.svm.OneClassSVM(nu=...)
+  - sklearn.ensemble.IsolationForest(random_state=1)
+  - sklearn.neighbors.LocalOutlierFactor(novelty=True)
+  - AutoencoderNovelty (clase propia, ver Seccion 4)
+
+PATRON OneClassSVM:
+```python
+from sklearn.svm import OneClassSVM
+RG = random.Random(); RG.seed(1)
+XTr = genNovelty(RG, nNormales=25, nNovedosos= 0)
+XTe = genNovelty(RG, nNormales=25, nNovedosos=25)
+
+nu = 0.1
+AD = OneClassSVM(nu=nu)
+AD.fit(XTr)
+
+PTe = AD.predict(XTe)
+indNoTe = np.where(PTe == -1)[0]
+XTeNo = XTe[indNoTe, :]
+
+PTr = AD.predict(XTr)
+indNoTr = np.where(PTr == -1)[0]
+XTrNo = XTr[indNoTr, :]
+
+print('Entre: {} novedad: {}'.format(len(XTr), len(XTrNo)))
+print('Test:  {} novedad: {}'.format(len(XTe), len(XTeNo)))
+```
+
+GENERADOR DE DATOS NORMAL/NOVEDOSO:
+```python
+def genNovelty(RG, nNormales, nNovedosos):
+    X = []; sd = 0.25
+    # Normales en torno a (0, 0)
+    for i in range(nNormales):
+        X.append([RG.normalvariate(0, sd), RG.normalvariate(0, sd)])
+    # Novedosos en torno a (1, 1)
+    for i in range(nNovedosos):
+        X.append([RG.normalvariate(1, sd), RG.normalvariate(1, sd)])
+    return np.array(X)
+```
+
+CAMBIAR EL PUNTO DE CORTE CON decision_function (T5_S1_C Act.1):
+```python
+# La salida +/-1 viene de signo de decision_function.
+# Bajar/subir el umbral cambia la sensibilidad.
+DFTe = AD.decision_function(XTe)
+DFTr = AD.decision_function(XTr)
+
+threshold = -0.3                       # mas negativo = mas estricto
+PTe = np.sign(DFTe - threshold)
+PTr = np.sign(DFTr - threshold)
+
+indNoTe = np.where(PTe == -1)[0]
+indNoTr = np.where(PTr == -1)[0]
+```
+
+==================================================================
+SECCION 4 - AUTOENCODERS PARA NOVELTY (T5_S1_D)
+==================================================================
+
+CONCEPTO:
+Un autoencoder aprende a reconstruir los ejemplos normales. Cuando llega
+uno novedoso, el error de reconstruccion (MSE) es alto.
+El threshold por defecto es el MAXIMO error de reconstruccion observado
+en entrenamiento -> ningun normal queda marcado.
+
+DEPENDENCIA: pytorch (cpu only).
+`conda install pytorch cpu-only -c pytorch`
+
+CLASE PROPIA AutoencoderNovelty (AutoencoderNovelty.py):
+```python
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import numpy as np
+
+class AutoencoderNovelty(nn.Module):
+    """
+    Detector de novelty basado en autoencoder.
+    Params:
+      seed       : reproducibilidad. Default 1.
+      calculoER  : 'MSE' o callable(X, X_recons) -> array de errores.
+      calculoTh  : 'max' o callable(errores) -> umbral float.
+      num_epochs : iteraciones del optimizador. Default 1000.
+    """
+    def __init__(self, seed=1, calculoER='MSE', calculoTh='max',
+                  num_epochs=1000):
+        super().__init__()
+        self.seed = seed
+        self.calculoER = calculoER
+        self.calculoTh = calculoTh
+        self.num_epochs = num_epochs
+        self.encoder = None
+        self.decoder = None
+        self.threshold = None
+
+    def forward(self, x):
+        return self.decoder(self.encoder(x))
+
+    def fit(self, X):
+        self._fitAE(X)
+        er = self._errorRecons(X)
+        if self.calculoTh == 'max':
+            self.threshold = max(er)
+        elif callable(self.calculoTh):
+            self.threshold = self.calculoTh(er)
+        else:
+            raise Exception('calculoTh debe ser "max" o callable')
+
+    def predict(self, X):
+        if self.encoder is None:
+            raise Exception('AutoencoderNovelty no entrenado')
+        er = self._errorRecons(X)
+        return np.array([-1 if e > self.threshold else 0 for e in er])
+
+    def _fitAE(self, X):
+        torch.manual_seed(self.seed)
+        att = len(X[0])
+        attRed1 = int(att*9/12); attRed2 = int(att*8/12); attCom = int(att*6/12)
+        self.encoder = nn.Sequential(
+            nn.Linear(att, attRed1), nn.ReLU(),
+            nn.Linear(attRed1, attRed2), nn.ReLU(),
+            nn.Linear(attRed2, attCom))
+        self.decoder = nn.Sequential(
+            nn.Linear(attCom, attRed2), nn.ReLU(),
+            nn.Linear(attRed2, attRed1), nn.ReLU(),
+            nn.Linear(attRed1, att))
+        X_t = torch.FloatTensor(X)
+        criterion = nn.MSELoss()
+        optimizer = optim.Adam(self.parameters(), lr=0.01)
+        for _ in range(self.num_epochs):
+            self.zero_grad()
+            loss = criterion(self(X_t), X_t)
+            loss.backward()
+            optimizer.step()
+
+    def _errorRecons(self, X):
+        X_t = torch.FloatTensor(X)
+        X_rec = self(X_t).detach().numpy()
+        if self.calculoER == 'MSE':
+            return np.mean((X - X_rec) ** 2, axis=1)
+        elif callable(self.calculoER):
+            return self.calculoER(X, X_rec)
+        raise Exception('calculoER debe ser "MSE" o callable')
+```
+
+USO BASICO:
+```python
+from AutoencoderNovelty import AutoencoderNovelty
+AD = AutoencoderNovelty()
+AD.fit(XTr)
+PTe = AD.predict(XTe)            # -1 = novedad, 0 = normal
+```
+
+USO CON THRESHOLD PERSONALIZADO (T5_S1_D Ej.1):
+```python
+def miCalculoTh(ers):
+    return max(ers) + np.std(ers)        # mas permisivo
+
+AD = AutoencoderNovelty(calculoTh=miCalculoTh)
+# o con lambda:
+AD = AutoencoderNovelty(calculoTh=lambda ers: max(ers) + np.std(ers))
+
+AD.fit(XTr)
+PTe = AD.predict(XTe)
+```
+
+==================================================================
+SECCION 5 - HELPERS DE PLOT REUTILIZABLES
+==================================================================
+
+plotOutliers (T5_S1_A): pinta dos clases o inliers/outliers.
+```python
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+
+def plotOutliers(X, Y, titulo, fileName=None):
+    plt.figure()
+    ax = plt.axes()
+    ax.add_patch(Rectangle([0,0], 2, 2, edgecolor='black',    facecolor='None'))
+    ax.add_patch(Rectangle([0,0], 1, 1, edgecolor='tab:blue', facecolor='None'))
+    ax.add_patch(Rectangle([1,1], 1, 1, edgecolor='tab:orange', facecolor='None'))
+    plt.title(titulo); plt.xlabel('x0'); plt.ylabel('x1')
+    plt.xlim([-1,3]); plt.ylim([-1,3])
+    colIO = ['tab:grey','tab:red']
+    col01 = ['tab:blue','tab:orange']
+    classes = np.unique(Y)
+    col = colIO if min(classes) == -1 else col01
+    labels = (['Outliers','Inliers'] if min(classes) == -1
+               else ['Clase {}'.format(c) for c in classes])
+    for i, cla in enumerate(classes):
+        indCla = np.where(Y == cla)[0]
+        plt.plot(X[indCla,0], X[indCla,1], 'o',
+                 color=col[i], label=labels[i])
+    plt.legend()
+    if fileName:
+        plt.savefig('plots/{}.pdf'.format(fileName))
+```
+
+plot2D para novelty (T5_S1_C):
+```python
+def plotOneData(X, label, marker, color):
+    plt.plot(X[:,0], X[:,1], linestyle='None',
+              marker=marker, color=color, label=label)
+
+def plot2D(XTr, XTe, XTrNo, XTeNo, title, filename):
+    plt.figure(); plt.title(title); plt.xlabel('X0'); plt.ylabel('X1')
+    plotOneData(XTr,   'Entrenamiento',     'o', 'blue')
+    plotOneData(XTe,   'Test',              'o', 'green')
+    plotOneData(XTrNo, 'Novedad en Entre.', 'x', 'magenta')
+    plotOneData(XTeNo, 'Novedad en Test',   'x', 'orange')
+    plt.legend(); plt.savefig(filename)
+```
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo contiene:
+  IsolationForest, LocalOutlierFactor, EllipticEnvelope, OneClassSVM,
+  AutoencoderNovelty, fit_predict(X), outValueTr, indOut, indIn,
+  outlier, novelty, novedoso, decision_function (en novelty), nu,
+  threshold, calculoER, calculoTh, MSELoss, torch.nn, Adam,
+  encoder/decoder, plotOutliers, plot2D, genCuadros, genNovelty,
+  generaOutFuera02, generaOutEn02, generaOutEnClase
+    -> TEMA 5
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- IsolationForest sin random_state da resultados distintos cada vez.
+- LocalOutlierFactor por defecto NO funciona como `predict` para
+  ejemplos nuevos. Para usarlo como novelty hay que pasar novelty=True
+  al constructor.
+- OneClassSVM espera nu en (0, 1]; nu mas alto = mas estricto (mas
+  ejemplos marcados como anomalia).
+- La convencion sklearn de salidas (-1, +1) NO coincide con la del
+  curso en otros temas (donde -1 era "no etiquetado" en SSL). Aqui
+  -1 SIEMPRE significa anomalia.
+- np.unique(Y) puede incluir -1 al iterar por clases si hay outliers
+  detectados. Para iterar solo por las clases reales, filtrar primero
+  o usar np.unique(Y[Y >= 0]).
+- AutoencoderNovelty con calculoTh='max' produce CERO novedades en
+  reescritura del entrenamiento (por construccion).
+- Para PyTorch en Anaconda: `conda install pytorch cpu-only -c pytorch`.
+  Si la maquina no tiene torch, usar OneClassSVM o IsolationForest
+  como alternativas equivalentes.
+- Cuando se detectan outliers POR CLASE, fit_predict se hace dentro
+  del bucle de clases, NO globalmente.
+
+==================================================================
+FIN T5 - DETECCION DE ANOMALIAS
+==================================================================

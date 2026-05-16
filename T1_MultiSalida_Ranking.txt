@@ -1,0 +1,664 @@
+==================================================================
+TEMA 1 - APRENDIZAJE SUPERVISADO COMPLEJO
+==================================================================
+Multi-Etiqueta + Multi-Regresion + Ranking
+
+Sesiones cubiertas:
+  S1 - Caracteristicas de datos multi-etiqueta/multi-regresion
+  S2 - Aprendizaje multi-salida (multi-label, multi-output, RAKEL)
+  S3 - Aprendizaje por Ranking (bipartito, multipartito, con lotes)
+
+==================================================================
+SECCION 1 - CARACTERISTICAS DE DATOS MULTI-ETIQUETA (T1_S1_B)
+==================================================================
+
+CONCEPTO:
+La categoria Y es una matriz [e x l] de 0/1 (e = ejemplos, l = etiquetas).
+Medidas tipicas:
+  - Cardinalidad (Ca): media del numero de 1s por ejemplo.
+  - Densidad (De): media de la proporcion de 1s por ejemplo. Ca = De * l
+  - Distintas (Dis): numero de combinaciones unicas de etiquetas.
+
+PATRON:
+```python
+import numpy as np
+import random
+
+e, a, l = 10, 3, 5  # ejemplos, atributos, etiquetas
+RG = random.Random(); RG.seed(1)
+
+X = np.zeros([e, a])
+Y = np.zeros([e, l])
+th = 0.5
+for ie in range(e):
+    for ia in range(a):
+        X[ie][ia] = RG.uniform(0, 1)
+    for il in range(l):
+        Y[ie][il] = 0 if RG.uniform(0, 1) < th else 1
+
+cardi = Y.sum(1).mean()                                   # Cardinalidad
+densi = Y.mean(1).mean()                                  # Densidad
+dis   = len(np.unique(list(map(str, Y))))                 # Distintas
+print('Cardinalidad={} Densidad={} Distintas={}'.format(cardi, densi, dis))
+```
+
+==================================================================
+SECCION 2 - CARACTERISTICAS DE DATOS MULTI-REGRESION (T1_S1_C)
+==================================================================
+
+CONCEPTO: Y es matriz [e x r] de valores numericos. Se calcula media,
+min, max de cada columna y la distancia media a la media.
+
+PATRON:
+```python
+for ir in range(r):
+    med = np.mean(Y[:, ir])
+    print('Cat {} media={:.4f} min={:.4f} max={:.4f} dist_media={:.4f}'.format(
+        ir, med, np.min(Y[:, ir]), np.max(Y[:, ir]),
+        np.mean(abs(Y[:, ir] - med))))
+```
+
+==================================================================
+SECCION 3 - LECTURA DE .arff MULTI-ETIQUETA (T1_S1_D / lectores/)
+==================================================================
+
+FUNCION CLAVE: lectores/loadarff_denso_numerico.py
+
+```python
+import numpy as np
+from scipy.io import arff
+import re
+
+def loadarff_denso_numerico(nombre_fichero, l, eaf=True):
+    """
+    Lee .arff densos numericos.
+    Params:
+        l   : numero de etiquetas. Si None, lo lee de @relation -C <l> (MEKA).
+        eaf : True si etiquetas al final, False si al principio.
+    Returns:
+        [X, Y] como np.array.
+    """
+    f = open(nombre_fichero)
+    data, meta = arff.loadarff(f)
+    if l is None:
+        f.seek(0)
+        rel = f.readline()
+        sl = rel[rel.find('-C')+3:]
+        l = int(re.search('[0-9]+', sl)[0])
+    f.close()
+    data = data.tolist()
+    a = len(data[0]) - l
+    X = []; Y = []
+    for row in data:
+        if eaf:
+            X.append(list(map(float, row[:a])))
+            Y.append(list(map(float, row[a:])))
+        else:
+            X.append(list(map(float, row[l:])))
+            Y.append(list(map(float, row[:l])))
+    return [np.array(X), np.array(Y)]
+```
+
+USO TIPICO MULAN (etiquetas al final):
+```python
+[X, Y] = loadarff_denso_numerico('MultiLabelDatasets/emotions.arff', 6)
+```
+
+USO TIPICO MEKA (etiquetas al principio, num en @relation):
+```python
+[X, Y] = loadarff_denso_numerico('MultiLabelDatasets/Music.arff',
+                                   l=None, eaf=False)
+```
+
+BINARIZACION ORDINAL CON OneHotEncoder (T1_S1_D Ejercicio 3):
+```python
+from sklearn.preprocessing import OneHotEncoder
+[X, Y] = loadarff_denso_numerico('MultiLabelDatasets/movielens.arff', l=19)
+X = X[:, 0:(len(X[0])-1)]  # quitar el movieID (ultimo atributo)
+enc = OneHotEncoder(handle_unknown='ignore', sparse=False,
+                    categories=[[0,1,2,3,4,5]]*len(X[0]))
+enc.fit(X)
+X01 = enc.transform(X)
+```
+
+==================================================================
+SECCION 4 - APRENDIZAJE MULTI-ETIQUETA (T1_S2_A)
+==================================================================
+
+ESTRATEGIAS:
+  - Binary Relevance (BR): una etiqueta independiente cada vez.
+    -> sklearn.multioutput.MultiOutputClassifier
+  - Classifier Chain (CC): cadena, usa etiquetas previas como features.
+    -> sklearn.multioutput.ClassifierChain
+  - Label Powerset (LPS): combinaciones completas de etiquetas como clases.
+    -> skmultilearn.problem_transform.LabelPowerset
+  - RAkEL (RakelD / RakelO): LPS sobre subconjuntos disjuntos / con overlap.
+    -> multilearnNew.RakelNew (modulo propio del curso)
+  - Native multilabel: RandomForestClassifier directo sobre Y matriz.
+
+IMPORTS Y PATRON BASE:
+```python
+from sklearn.multioutput import MultiOutputClassifier, ClassifierChain
+from sklearn.svm import SVC
+from sklearn.ensemble import RandomForestClassifier
+from skmultilearn.problem_transform import LabelPowerset
+from multilearnNew.RakelNew import RakelONew, RakelDNew
+from lectores.loadarff_denso_numerico import loadarff_denso_numerico
+import numpy as np
+import random
+
+[X, Y] = loadarff_denso_numerico('MultiLabelDatasets/emotions.arff', 6)
+```
+
+BR (Binary Relevance):
+```python
+BR = MultiOutputClassifier(SVC(kernel='linear', C=1))
+BR.fit(X, Y)
+preds = BR.predict(X)
+```
+
+Classifier Chain (con orden por defecto):
+```python
+CC = ClassifierChain(base_estimator=SVC(kernel='linear', C=1))
+CC.fit(X, Y)
+preds = CC.predict(X)
+print('Fallos={}'.format(int(np.sum(abs(Y - preds)))))
+```
+
+CC con orden aleatorio:
+```python
+RG = random.Random(); RG.seed(1)
+l = 6
+orden = list(range(l))
+for i in range(5):
+    RG.shuffle(orden)
+    CC = ClassifierChain(SVC(kernel='linear', C=1), order=orden)
+    CC.fit(X, Y)
+    preds = CC.predict(X)
+    print('Orden {} Fallos={}'.format(orden, int(np.sum(abs(Y - preds)))))
+```
+
+Label Powerset con RandomForest:
+```python
+LPS = LabelPowerset(RandomForestClassifier())
+LPS.fit(X, Y)
+pred = LPS.predict(X).toarray()   # .toarray() pasa de sparse a dense
+```
+
+RAkEL (D = disjoint, O = overlap):
+```python
+RaO = RakelONew(base_classifier=RandomForestClassifier(min_samples_split=0.1),
+                model_count=l*2)   # OJO: model_count obligatorio (doble de l)
+RaD = RakelDNew(base_classifier=RandomForestClassifier(min_samples_split=0.1))
+RaO.fit(X, Y); predRaO = RaO.predict(X).toarray()
+RaD.fit(X, Y); predRaD = RaD.predict(X).toarray()
+```
+
+RandomForest multilabel nativo (sin sistema mono-etiqueta):
+```python
+RFC = RandomForestClassifier()
+RFC.fit(X, Y)
+preds = RFC.predict(X)
+```
+
+==================================================================
+SECCION 5 - APRENDIZAJE MULTI-REGRESION (T1_S2_B)
+==================================================================
+
+ESTRATEGIAS:
+  - MultiOutputRegressor: independiente.
+  - RegressorChain: cadena.
+  - RandomForestRegressor: nativo.
+
+PATRON:
+```python
+from sklearn.multioutput import MultiOutputRegressor, RegressorChain
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.neighbors import KNeighborsRegressor
+
+[X, Y] = loadarff_denso_numerico('MultiRegressionDatasets/rf1.arff', l=None)
+
+MOR = MultiOutputRegressor(KNeighborsRegressor()); MOR.fit(X, Y)
+RC  = RegressorChain(KNeighborsRegressor());        RC.fit(X, Y)
+RFR = RandomForestRegressor();                       RFR.fit(X, Y)
+
+EMed = X.mean(axis=0)  # ejemplo media
+DMed = [EMed]          # dataset de un solo ejemplo
+
+print('MultiOutputRegressor  :', MOR.predict(DMed))
+print('RegressorChain        :', RC.predict(DMed))
+print('RandomForestRegressor :', RFR.predict(DMed))
+```
+
+==================================================================
+SECCION 6 - MEDIDAS DE CALIDAD MULTI-SALIDA (T1_S2_C)
+==================================================================
+
+MULTI-ETIQUETA - metricas tipicas:
+  - accuracy_score(Y, P)       : subset match (todas etiquetas iguales).
+  - zero_one_loss              : opuesto a accuracy_score.
+  - hamming_loss               : proporcion de etiquetas mal clasificadas.
+  - f1_score / precision_score / recall_score / jaccard_score con
+    average='samples' (media de cada ejemplo, luego promedio).
+
+```python
+from sklearn.metrics import (accuracy_score, hamming_loss, zero_one_loss,
+                              f1_score, recall_score, precision_score,
+                              jaccard_score)
+
+print('accuracy_score          :', accuracy_score(Y, P))
+print('hamming_loss            :', hamming_loss(Y, P))
+print('f1   samples            :', f1_score(Y, P, average='samples'))
+print('prec samples (zero_div=0):',
+      precision_score(Y, P, average='samples', zero_division=0))
+print('recl samples            :', recall_score(Y, P, average='samples'))
+print('jacc samples            :', jaccard_score(Y, P, average='samples'))
+```
+
+F1 manual por ejemplo (T1_S2_C Ej.1):
+```python
+f1s = []
+for ie in range(len(Y)):
+    Yie = [Y[ie]]
+    Pie = [P[ie]]
+    af1 = f1_score(Yie, Pie, average='samples')
+    f1s.append(af1)
+print('f1 medio = {:.4g}'.format(np.mean(f1s)))
+```
+
+MULTI-REGRESION - estandarizacion antes de comparar escalas:
+```python
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+SS = StandardScaler(); SS.fit(Y)
+ssY = SS.transform(Y); ssP = SS.transform(P)
+print('mean_absolute_error(ssY, ssP):', mean_absolute_error(ssY, ssP))
+print('mean_squared_error(ssY, ssP) :', mean_squared_error(ssY, ssP))
+```
+
+ERROR RELATIVO (sin estandarizar, calcular salida a salida):
+```python
+ECMsalidas = mean_squared_error(Y, P, multioutput='raw_values')
+
+# Sistema "media" como referencia
+PMedia = [Escala]*ne   # Escala = media estimada de cada salida
+ECMMedia = mean_squared_error(Y, PMedia, multioutput='raw_values')
+
+ERCMsalidas = ECMsalidas / ECMMedia
+ERCM = np.mean(ERCMsalidas)
+print('Error relativo cuadratico medio:', ERCM)
+```
+
+MEDIDA PERSONALIZADA (T1_S2_D, funcion ASError):
+```python
+def ASError(Y, P):
+    AS = 0
+    for r in range(len(Y)):
+        for c in range(len(Y[r])):
+            d = np.abs(Y[r][c] - P[r][c])
+            AS += d if d < 1 else d*d
+    return AS / (len(Y)*len(Y[0]))
+```
+
+==================================================================
+SECCION 7 - ESTIMACION DE CALIDAD CON CROSS-VALIDATION (T1_S2_D)
+==================================================================
+
+CLAVES:
+  - cross_val_score: una sola metrica.
+  - cross_validate: varias metricas a la vez (recomendado).
+  - make_scorer envuelve la metrica con sus parametros.
+  - Para regresion con greater_is_better=False las metricas se devuelven
+    NEGATIVAS (sklearn invierte el signo).
+  - Para multi-etiqueta scoring: average='samples' (suele ser lo apropiado).
+
+PATRON cross_val_score (multi-etiqueta):
+```python
+from sklearn.model_selection import cross_val_score
+from sklearn.metrics import make_scorer
+CVS = cross_val_score(BR, X, Y,
+                       scoring=make_scorer(f1_score, average='samples'), cv=3)
+print('CV f1 = {:.4g}'.format(CVS.mean()))
+```
+
+PATRON cross_validate (multi-etiqueta con varias metricas):
+```python
+from sklearn.model_selection import cross_validate
+scoring = {'precision': make_scorer(precision_score, average='samples', zero_division=0),
+           'cobertura': make_scorer(recall_score,    average='samples'),
+           'f1':        make_scorer(f1_score,        average='samples')}
+CVEvals = cross_validate(BR, X, Y, scoring=scoring, cv=3)
+for k in scoring:
+    print('{:11} = {:.4g}'.format(k, CVEvals['test_'+k].mean()))
+```
+
+PATRON multi-regresion con error relativo via DummyRegressor:
+```python
+from sklearn.dummy import DummyRegressor
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestRegressor
+
+SS = StandardScaler(); SS.fit(Y); Y = SS.transform(Y)
+RFR = RandomForestRegressor(random_state=1)
+Media = DummyRegressor()
+
+# cross_val_score con ratio
+CVS  = cross_val_score(RFR,   X, Y, scoring=make_scorer(mean_squared_error), cv=3)
+CVSM = cross_val_score(Media, X, Y, scoring=make_scorer(mean_squared_error), cv=3)
+print('ERCM =', (CVS / CVSM).mean())
+
+# cross_validate con varias metricas
+scoring = {'ECM': make_scorer(mean_squared_error),
+           'EAM': make_scorer(mean_absolute_error)}
+CVEvals  = cross_validate(RFR,   X, Y, scoring=scoring, cv=3)
+CVEvalsM = cross_validate(Media, X, Y, scoring=scoring, cv=3)
+print('ERCM =', (CVEvals['test_ECM']/CVEvalsM['test_ECM']).mean())
+print('ERAM =', (CVEvals['test_EAM']/CVEvalsM['test_EAM']).mean())
+```
+
+PATRON metrica personalizada con cross_validate:
+```python
+def ASError(Y, P): ...   # ver Seccion 6
+from sklearn.multioutput import RegressorChain
+from sklearn.neighbors import KNeighborsRegressor
+
+for k in range(1, 11):
+    Reg = KNeighborsRegressor(n_neighbors=k)
+    RC = RegressorChain(Reg)
+    CVEvals = cross_validate(RC, X, Y,
+                              scoring={'ASError': make_scorer(ASError)}, cv=3)
+    print('n_neighbors={:2} ASError={:.4f}'.format(
+        k, np.mean(CVEvals['test_ASError'])))
+```
+
+==================================================================
+SECCION 8 - AJUSTE DE HIPERPARAMETROS (T1_S2_E)
+==================================================================
+
+GridSearchCV directo sobre sistemas multi-salida nativos:
+```python
+from sklearn.model_selection import GridSearchCV
+RFC = RandomForestClassifier(random_state=1)
+RFC_HP = {'min_samples_split': [0.01, 0.05, 0.1],
+          'max_features': ['sqrt', 'log2', None]}
+GSRFC = GridSearchCV(RFC, RFC_HP, cv=2,
+                      scoring=make_scorer(f1_score, average='samples'))
+
+scoring = {'precision': make_scorer(precision_score, average='samples', zero_division=0),
+           'cobertura': make_scorer(recall_score,    average='samples'),
+           'f1':        make_scorer(f1_score,        average='samples')}
+CVEvals = cross_validate(GSRFC, X, Y, cv=3, scoring=scoring)
+```
+
+GridSearch ANIDADO dentro de un sistema multi-salida (importante):
+- Cuando el sistema multi-salida usa un sistema mono-salida, los hiper-
+  parametros del mono-salida se ajustan INDEPENDIENTEMENTE (no de forma
+  global, seria O(exponencial)).
+- Estructura: cadena externa(GridSearch(mono-salida)).
+
+```python
+from sklearn.svm import SVR
+from sklearn.multioutput import RegressorChain
+
+Reg = SVR(kernel='rbf')
+SVR_HP = {'C':[10**-2, 1, 10**2], 'gamma':[2**-2, 1, 2**2]}
+GSReg = GridSearchCV(Reg, SVR_HP, cv=2,
+                      scoring=make_scorer(mean_squared_error,
+                                           greater_is_better=False))
+RC = RegressorChain(GSReg)
+CVEvals = cross_val_score(RC, X, YSS, cv=3,
+                           scoring=make_scorer(mean_squared_error))
+print('error cuadratico medio:', CVEvals.mean())
+
+# Generar el modelo y predecir
+RC.fit(X, YSS)
+PSS = RC.predict([X[0]])
+P_original = SS.inverse_transform(PSS)
+```
+
+GridSearch dentro de ClassifierChain (T1_S2_E Ej.1):
+```python
+from sklearn.multioutput import ClassifierChain
+Cla = SVC(kernel='linear')
+SVC_HP = {'C':[0.001, 0.01, 0.1, 1, 10, 100, 1000]}
+GSSVC = GridSearchCV(Cla, SVC_HP, cv=2,
+                      scoring=make_scorer(accuracy_score))
+CC = ClassifierChain(GSSVC)
+CVEvals = cross_validate(CC, X, Y, cv=3, scoring=scoring)
+```
+
+==================================================================
+SECCION 9 - RANKING: ESTRUCTURA DE DATOS (T1_S3_A)
+==================================================================
+
+CONVENCION DEL CURSO:
+  - Un lote es un conjunto de ejemplos donde se comparan preferencias.
+  - Solo se comparan ejemplos DEL MISMO lote.
+  - Y de un ejemplo: [valor_ranking, idLote]
+  - Si solo hay UN lote, Y puede ser lista de valores escalares.
+
+EJEMPLO UN SOLO LOTE (clasificacion bipartita):
+```python
+X = [R1, R3, R4, R2]
+Y = [4, 3, 2, 1]   # R1 preferido a R3 preferido a R4 preferido a R2
+```
+
+EJEMPLO VARIOS LOTES (uno por critico):
+```python
+X = [R2,    R1,    R2,    R4,    R3,    R1,    R2,    R3,    R4,    R1]
+Y = [[2,1], [1,1], [3,2], [2,2], [2,2], [1,2], [4,3], [3,3], [2,3], [1,3]]
+# Lote 1: R2>R1. Lote 2: R2>R4=R3>R1. Lote 3: R2>R3>R4>R1.
+```
+
+==================================================================
+SECCION 10 - APRENDIZAJE DE RANKING BIPARTITO (T1_S3_B)
+==================================================================
+
+CONCEPTO: Y solo tiene dos valores (positivo/negativo).
+  Objetivo: ordenar test para que positivos esten antes que negativos.
+  Metrica: AUC (roc_auc_score).
+
+CLASE: Rank.linearRank (modulo propio).
+
+PATRON BASE:
+```python
+from Rank import linearRank
+from sklearn.metrics import roc_auc_score, RocCurveDisplay
+import random
+
+def genXY(RG, w, nEje, ruido=0):
+    X = [None]*nEje; Y = [None]*nEje
+    for e in range(nEje):
+        x = [RG.gauss(0, 1) for _ in range(len(w))]
+        X[e] = x
+        vRuido = RG.uniform(1, 2)*RG.choice([-1, +1])*ruido
+        v = np.dot(x, w) + vRuido
+        Y[e] = 1 if v > 0 else 0
+    return [X, Y]
+
+RG = random.Random(); RG.seed(1)
+w = [RG.gauss(0, 1) for _ in range(10)]
+[XTr, YTr] = genXY(RG, w, 100, ruido=1)
+[XTe, YTe] = genXY(RG, w, 100, ruido=1)
+
+lRank = linearRank()
+Model = lRank.fit(XTr, YTr)
+Eval = Model.predict(XTe)
+print('AUC = {:.4f}'.format(roc_auc_score(YTe, Eval)))
+RocCurveDisplay.from_predictions(YTe, Eval)
+```
+
+==================================================================
+SECCION 11 - RANKING MULTIPARTITO (T1_S3_C)
+==================================================================
+
+CONCEPTO: Y tiene varios valores (no solo 0/1). Metrica: CIndex (proporcion
+de pares correctamente ordenados).
+
+LECTURA DE qsar_aquatic_toxicity.csv (un patron tipico de la asignatura):
+```python
+import csv
+X = []; Y = []
+with open('datasets/qsar_aquatic_toxicity.csv') as csvfile:
+    Reader = csv.reader(csvfile, delimiter=';', quoting=csv.QUOTE_NONNUMERIC)
+    for row in Reader:
+        X.append(row[:-1])
+        Y.append(round(row[-1]))    # ultima columna = valor numerico
+X = X[:100]; Y = Y[:100]
+```
+
+VALIDACION CRUZADA CON CIndex:
+```python
+from Rank import linearRank, CIndex
+from sklearn.model_selection import cross_validate
+from sklearn.metrics import make_scorer
+
+Ranker = linearRank(verbose=1)
+cv = cross_validate(Ranker, X, Y, scoring=make_scorer(CIndex), cv=3)
+print('CIndex = {:.4f}'.format(cv['test_score'].mean()))
+```
+
+DISCRETIZAR Y en CATEGORIAS (Ej.1):
+```python
+Y3 = []
+for v in Y:
+    if v <= 4: c = 0      # Mala
+    elif v <= 7: c = 1    # Regular
+    else: c = 2           # Buena
+    Y3.append(c)
+```
+
+==================================================================
+SECCION 12 - RANKING CON LOTES (T1_S3_D y T1_S3_E)
+==================================================================
+
+CONCEPTO: cuando hay varios lotes (criticos, encuestas, etc.) se usa
+multiBatchCIndex y se pasa groups + GroupKFold a la CV.
+
+ENTRENAR Y PREDECIR CON VARIOS LOTES (T1_S3_D):
+```python
+from Rank import linearRank, multiBatchCIndex
+
+Ranker = linearRank()
+Ranker.fit(X, Y)            # Y = [[valor, idLote], ...]
+
+XTe = [RN1, RN2, RN3, RN4, RN5]
+P = Ranker.predict(XTe)
+
+orden = np.argsort(-P)      # mayor a menor (argsort ordena ASC, signo invertido)
+for i in orden:
+    print('{} valor:{:+.4f}'.format(Nombres[i], P[i]))
+```
+
+CONSTRUIR YTe Y PTe DE VALORACIONES PARCIALES (T1_S3_D, ejemplo critico):
+```python
+YTe = []; PTe = []
+for ilote in range(len(Valoraciones)):
+    lote = Valoraciones[ilote]
+    for irest in range(len(lote)):
+        valor = lote[irest]
+        if valor is not None:
+            YTe.append([valor, ilote])
+            PTe.append(P[irest])
+ResCI = multiBatchCIndex(YTe, PTe)
+print('CIndex:', ResCI)
+```
+
+CONCATENAR DATOS DE TRAIN Y TEST CON LOTES NUEVOS (T1_S3_D Ej.1):
+```python
+# Continuar los idLote desde max(prev)+1 para evitar colisiones
+maxLotePrev = np.array(Y)[:, 1].max()
+XTeObjLote = []; YTeObjLote = []
+for ilote in range(len(Valoraciones)):
+    for irest in range(len(Valoraciones[ilote])):
+        valor = Valoraciones[ilote][irest]
+        if valor is not None:
+            XTeObjLote.append(XTe[irest])
+            YTeObjLote.append([valor, ilote + (maxLotePrev + 1)])
+
+XTodoTr = X + XTeObjLote
+YTodoTr = Y + YTeObjLote
+
+Ranker = linearRank()
+Ranker.fit(XTodoTr, YTodoTr)
+PTodoTe = Ranker.predict([NR6, NR7])
+```
+
+ESTIMACION DE CALIDAD CON LOTES (T1_S3_E):
+```python
+from sklearn.model_selection import GroupKFold
+
+groups = [idLote for [_, idLote] in Y]
+CVscores = cross_validate(Ranker, X, Y,
+                           scoring=make_scorer(multiBatchCIndex),
+                           groups=groups,
+                           cv=GroupKFold(n_splits=3))  # n_splits <= num lotes
+print('CIndex con lotes:', CVscores['test_score'].mean())
+```
+
+==================================================================
+SECCION 13 - MODULO Rank.py (clase y funciones)
+==================================================================
+
+API:
+  linearRank(LinealClass=None, verbose=0)
+    .fit(X, Y) -> self      Y puede ser [val,...] o [[val, idLote],...]
+    .predict(X) -> array de scores (mayor = preferido)
+
+  CIndex(Y, P)              Para un solo lote (Y de valores escalares).
+  multiBatchAUC(Y, P)       AUC por lote, devuelve media.
+  multiBatchCIndex(Y, P)    CIndex por lote, devuelve media.
+
+INTERNO (no usar directamente):
+  _getBatchsInd(Y) -> [batchs, oneBatch]
+     Devuelve indices de cada lote y bool indicando si solo hay uno.
+
+LOGICA INTERNA DE fit():
+  - Para cada lote, genera todos los pares (i, j) con Y_i != Y_j.
+  - Crea x_i - x_j con etiqueta sign(y_i - y_j) y el simetrico.
+  - Aprende un LinearSVC (sin fit_intercept) sobre esas diferencias.
+  - predict() devuelve LinealClass.decision_function(X).
+
+==================================================================
+PALABRAS CLAVE PARA EL AGENTE
+==================================================================
+
+Si el codigo a rellenar contiene:
+  loadarff_denso_numerico, MultiOutputClassifier, ClassifierChain,
+  MultiOutputRegressor, RegressorChain, LabelPowerset, RakelONew,
+  RakelDNew, RandomForestClassifier sobre matriz Y, hamming_loss,
+  f1_score(average='samples'), MultiLabelDatasets/, emotions.arff,
+  Music.arff, movielens.arff, MultiRegressionDatasets/, rf1.arff,
+  waterqual.arff
+    -> Secciones 1-8 (Sesiones 1 y 2).
+
+Si contiene:
+  linearRank, CIndex, multiBatchCIndex, multiBatchAUC, GroupKFold,
+  RocCurveDisplay, roc_auc_score, qsar_aquatic_toxicity.csv,
+  [valor, idLote], lotes, ranking, AUC, restaurantes, robots
+    -> Secciones 9-13 (Sesion 3).
+
+==================================================================
+ERRORES COMUNES A EVITAR
+==================================================================
+
+- En multi-label NUNCA usar average='macro'/'micro' por defecto; usar
+  average='samples' salvo que el enunciado pida lo contrario.
+- precision_score con muchos zeros: anadir zero_division=0.
+- LPS.predict(X) devuelve sparse; aplicar .toarray() para comparar.
+- RakelO REQUIERE model_count (recomendado: doble del numero de etiquetas).
+- Cuando se usa SVR con greater_is_better=False, GridSearchCV maximiza
+  el negativo del error (correcto). Pero cross_val_score con la misma
+  metrica devuelve valores positivos (no necesita invertir).
+- Estandarizar Y en multi-regresion ANTES de aplicar metricas combinadas
+  (mean_squared_error global). Si se usa multioutput='raw_values' no
+  hace falta.
+- GroupKFold(n_splits=K) requiere K <= numero de grupos distintos.
+- En linearRank, Y puede ser [valor] o [valor, idLote]. La libreria
+  detecta el caso. Mantener consistencia en todo el conjunto.
+- np.argsort ordena ASCENDENTE; para ordenar de mayor a menor usar
+  np.argsort(-P).
+
+==================================================================
+FIN T1 - MULTI-ETIQUETA, MULTI-REGRESION Y RANKING
+==================================================================
